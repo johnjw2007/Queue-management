@@ -291,26 +291,18 @@ export function LiveCameraCard({ camera, onTriggerViolation, isDisplayMode = fal
                 
                 if (now - lastPenalized > 12000) {
                   const studentObj = students.find(s => s.id === r.studentId);
-                  const currentScore = parseInt(r.queueScore, 10) || 80;
-                  const newScore = Math.max(0, currentScore - penaltyPoints);
-                  const currentDeduction = (studentObj?.weeklyDeduction || 0) + penaltyPoints;
-                  
-                  updateStudent(r.studentId, {
-                    queueScore: newScore,
-                    weeklyDeduction: currentDeduction,
-                    currentQueueStatus: 'Violation Detected',
-                  });
 
                   recordViolation({
                     studentId: r.studentId,
-                    studentName: r.studentName,
-                    registerNumber: r.registerNumber,
-                    departmentId: r.departmentId,
                     cameraId: camera?.id || 'CAM-01',
-                    cameraName: camera?.name || 'Main Camera',
-                    penaltyPoints: penaltyPoints,
                     reason: `Outside Queue Standing Area for ${penaltyTime}s`,
-                  });
+                    evidence: {
+                      faceBox: { x: bx, y: by, w: bw, h: bh },
+                      zone: { zoneX, zoneY, zoneWidth, zoneHeight },
+                      penaltyTimeSec: penaltyTime,
+                      detectedAt: new Date(now).toISOString(),
+                    },
+                  }).catch(() => {});
                   
                   // Dispatch automated SMS Warning notice to student's contact number & student portal
                   if (triggerSmsWarning) {

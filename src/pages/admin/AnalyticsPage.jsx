@@ -20,7 +20,7 @@ export function AnalyticsPage() {
   }));
 
   (violations || []).forEach(v => {
-    const d = new Date(v.timestamp);
+    const d = new Date(v.occurred_at || v.timestamp);
     const dayIndex = (d.getDay() + 6) % 7; // Convert 0 (Sun) to index 6, 1 (Mon) to 0
     if (dayIndex >= 0 && dayIndex < 7) {
       dailyViolationCounts[dayIndex].violations += 1;

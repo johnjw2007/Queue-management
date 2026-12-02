@@ -21,7 +21,7 @@ export function QueueHistoryPage() {
   );
 
   const realHistory = studentViolations.map((v) => {
-    const d = new Date(v.timestamp);
+    const d = new Date(v.occurred_at || v.timestamp);
     return {
       id: v.id,
       date: d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),

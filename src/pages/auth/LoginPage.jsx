@@ -2,7 +2,6 @@ import React, { useState } from 'react';
 import { useNavigate, Navigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { useAuth } from '../../context/AuthContext';
-import { useStudentDB } from '../../context/StudentDBContext';
 import { useToast } from '../../context/ToastContext';
 import { Sparkles, Shield, User, Lock, ArrowRight } from 'lucide-react';
 import { Button } from '../../components/common/Button';
@@ -13,13 +12,14 @@ export function LoginPage() {
   const [password, setPassword] = useState('');
   const [rememberMe, setRememberMe] = useState(false);
 
-  const { user, loginAsStudent, loginAsAdmin, authenticateAdmin } = useAuth();
-  const { authenticateStudent } = useStudentDB();
+  const [submitting, setSubmitting] = useState(false);
+
+  const { user, authLoading, login } = useAuth();
   const { addToast } = useToast();
   const navigate = useNavigate();
 
   // Redirect if already authenticated
-  if (user) {
+  if (!authLoading && user) {
     return <Navigate to={user.role === 'admin' ? '/admin' : '/student'} replace />;
   }
 
@@ -30,25 +30,15 @@ export function LoginPage() {
       return;
     }
 
-    if (role === 'student') {
-      const student = await authenticateStudent(idInput.trim(), password);
-      if (student) {
-        loginAsStudent(student, rememberMe);
-        addToast(`Welcome back, ${student.name}!`, 'success', 'Logged In');
-        navigate('/student');
-      } else {
-        addToast('Invalid Student ID or password.', 'danger', 'Login Failed');
-      }
-    } else {
-      // Dynamic Admin Authentication against configured Admins
-      const verifiedAdmin = authenticateAdmin(idInput.trim(), password);
-      if (verifiedAdmin) {
-        loginAsAdmin(verifiedAdmin, rememberMe);
-        addToast(`Welcome, ${verifiedAdmin.name}!`, 'success', 'Admin Authenticated');
-        navigate('/admin');
-      } else {
-        addToast('Invalid Admin ID or password.', 'danger', 'Access Denied');
-      }
+    setSubmitting(true);
+    try {
+      const signedInUser = await login(role, idInput.trim(), password, rememberMe);
+      addToast(`Welcome back, ${signedInUser.name}!`, 'success', role === 'admin' ? 'Admin Authenticated' : 'Logged In');
+      navigate(signedInUser.role === 'admin' ? '/admin' : '/student');
+    } catch (err) {
+      addToast(err.message || 'Invalid credentials.', 'danger', role === 'admin' ? 'Access Denied' : 'Login Failed');
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -182,8 +172,8 @@ export function LoginPage() {
             </button>
           </div>
 
-          <Button type="submit" variant="primary" size="lg" className="w-full mt-2" icon={ArrowRight}>
-            Sign In to {role === 'student' ? 'Student Portal' : 'Admin Control Center'}
+          <Button type="submit" variant="primary" size="lg" className="w-full mt-2" icon={ArrowRight} disabled={submitting}>
+            {submitting ? 'Authenticating...' : `Sign In to ${role === 'student' ? 'Student Portal' : 'Admin Control Center'}`}
           </Button>
         </form>
       </motion.div>

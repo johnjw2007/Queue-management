@@ -3,7 +3,6 @@ import { Card } from '../../components/common/Card';
 import { Badge } from '../../components/common/Badge';
 import { Button } from '../../components/common/Button';
 import { ViolationTrendChart } from '../../components/charts/ViolationTrendChart';
-import camerasData from '../../data/cameras.json';
 import {
   Video,
   Users,
@@ -21,8 +20,9 @@ import { Link } from 'react-router-dom';
 import { useStudentDB } from '../../context/StudentDBContext';
 
 export function AdminDashboard() {
-  const { students, violations, getDepartmentStats, cloudConnected } = useStudentDB();
-  const totalCameras = camerasData.length;
+  const { students, violations, cameras, getDepartmentStats, cloudConnected } = useStudentDB();
+  const totalCameras = cameras.length;
+  const activeCamerasCount = cameras.filter((c) => c.isOnline).length;
   
   // Compute dynamic daily violation trends from real database violations
   const daysOfWeek = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -33,7 +33,7 @@ export function AdminDashboard() {
   }));
 
   (violations || []).forEach(v => {
-    const d = new Date(v.timestamp);
+    const d = new Date(v.occurred_at || v.timestamp);
     const dayIndex = (d.getDay() + 6) % 7;
     if (dayIndex >= 0 && dayIndex < 7) {
       dailyViolationCounts[dayIndex].violations += 1;
@@ -105,7 +105,7 @@ export function AdminDashboard() {
               <Video className="w-4 h-4" />
             </div>
           </div>
-          <div className="text-2xl font-black text-slate-900 dark:text-white">1 / {totalCameras}</div>
+          <div className="text-2xl font-black text-slate-900 dark:text-white">{activeCamerasCount} / {totalCameras}</div>
           <span className="text-[11px] text-emerald-600 font-semibold mt-1 block">Live AI Node #01</span>
         </Card>
 

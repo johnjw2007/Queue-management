@@ -46,7 +46,7 @@ export function ReportsPage() {
       csvContent += 'Violation ID,Student Name,Register Number,Camera Node,Points Deducted,Timestamp,Infraction Reason\r\n';
 
       violations.slice(0, 50).forEach(v => {
-        csvContent += `"${v.id}","${v.student_name}","${v.register_number || 'N/A'}","${v.camera_name || 'CAM-01'}","-${v.penalty_points || 15} Pts","${new Date(v.timestamp).toLocaleString()}","${v.reason}"\r\n`;
+        csvContent += `"${v.id}","${v.student_name}","${v.register_number || 'N/A'}","${v.camera_name || 'CAM-01'}","-${v.penalty_points || 15} Pts","${new Date(v.occurred_at || v.timestamp).toLocaleString()}","${v.reason}"\r\n`;
       });
 
       const encodedUri = encodeURI(csvContent);

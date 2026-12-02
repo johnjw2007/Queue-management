@@ -1,55 +1,62 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { Card } from '../../components/common/Card';
 import { Button } from '../../components/common/Button';
 import { Modal } from '../../components/common/Modal';
 import { useAuth } from '../../context/AuthContext';
+import { useStudentDB } from '../../context/StudentDBContext';
 import { useToast } from '../../context/ToastContext';
+import { apiRequest } from '../../utils/apiClient';
 import {
-  Settings,
   Award,
-  Shield,
   UserCheck,
   Save,
   UserPlus,
   Trash2,
-  Lock,
-  Mail,
-  Building,
-  Key,
   ShieldCheck,
   Camera,
-  CheckCircle2,
+  Database,
+  RefreshCw,
+  Download,
+  Activity,
 } from 'lucide-react';
 
 export function SettingsPage() {
-  const { user, adminsList, addAdmin, updateAdminProfile, deleteAdmin } = useAuth();
+  const { user, updateAdminProfile } = useAuth();
+  const { adminsList, addAdmin, deleteAdmin, settings, saveSettings } = useStudentDB();
   const { addToast } = useToast();
 
   // Scoring Rules State
-  const [maxReward, setMaxReward] = useState(50);
-  const [weeklyDeduction, setWeeklyDeduction] = useState(15);
-  const [minScore, setMinScore] = useState(90);
+  const [maxReward, setMaxReward] = useState(settings?.maxMonthlyReward ?? 50);
+  const [weeklyDeduction, setWeeklyDeduction] = useState(settings?.weeklyDeduction ?? 15);
+  const [minScore, setMinScore] = useState(settings?.minScoreForReward ?? 90);
 
-  // Admin Profile Edit State
+  useEffect(() => {
+    if (settings) {
+      setMaxReward(settings.maxMonthlyReward ?? 50);
+      setWeeklyDeduction(settings.weeklyDeduction ?? 15);
+      setMinScore(settings.minScoreForReward ?? 90);
+    }
+  }, [settings]);
+
+  // Admin Profile Edit State (never prefill or display plaintext passwords)
   const [profileForm, setProfileForm] = useState({
-    id: user?.id || '212224040141',
+    loginId: user?.loginId || '212224040141',
     name: user?.name || '',
     email: user?.email || '',
     department: user?.department || '',
-    password: user?.password || 'john24',
+    password: '',
     avatar: user?.avatar || '',
   });
   const [avatarPreview, setAvatarPreview] = useState(user?.avatar || null);
 
-  // Keep profileForm in sync if user object updates
   useEffect(() => {
     if (user) {
       setProfileForm({
-        id: user.id || '212224040141',
+        loginId: user.loginId || '212224040141',
         name: user.name || '',
         email: user.email || '',
         department: user.department || '',
-        password: user.password || 'john24',
+        password: '',
         avatar: user.avatar || '',
       });
       setAvatarPreview(user.avatar || null);
@@ -66,19 +73,88 @@ export function SettingsPage() {
     password: '',
   });
 
-  const handleSaveRules = (e) => {
-    e.preventDefault();
-    addToast('Reward system configuration updated successfully!', 'success', 'Settings Saved');
+  // Dual-DB Health & Quota State
+  const [dbHealth, setDbHealth] = useState(null);
+  const [healthLoading, setHealthLoading] = useState(false);
+
+  const fetchDbHealth = useCallback(async () => {
+    setHealthLoading(true);
+    try {
+      const data = await apiRequest('/api/admin/db-health?persist=false');
+      setDbHealth(data);
+    } catch (err) {
+      addToast(err.message || 'Could not fetch DB health telemetry.', 'warning', 'Health Check');
+    } finally {
+      setHealthLoading(false);
+    }
+  }, [addToast]);
+
+  useEffect(() => {
+    fetchDbHealth();
+  }, [fetchDbHealth]);
+
+  const handleRecoverMongo = async () => {
+    setHealthLoading(true);
+    try {
+      const res = await apiRequest('/api/admin/db-health/recover', { method: 'POST' });
+      setDbHealth(res.health);
+      addToast(
+        res.recovered ? 'MongoDB Atlas connection recovered.' : 'MongoDB Atlas is still unreachable.',
+        res.recovered ? 'success' : 'warning',
+        'Connection Recovery'
+      );
+    } catch (err) {
+      addToast(err.message || 'Recovery failed.', 'danger', 'Error');
+    } finally {
+      setHealthLoading(false);
+    }
   };
 
-  const handleSaveProfile = (e) => {
+  const handleExportBackup = async () => {
+    try {
+      const bundle = await apiRequest('/api/admin/backup/export');
+      const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `queuesense-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      addToast('Unified Supabase + MongoDB backup downloaded.', 'success', 'Backup Exported');
+    } catch (err) {
+      addToast(err.message || 'Backup export failed.', 'danger', 'Error');
+    }
+  };
+
+  const handleSaveRules = async (e) => {
     e.preventDefault();
-    if (!profileForm.name.trim() || !profileForm.password) {
-      addToast('Name and Password cannot be empty.', 'danger', 'Validation Error');
+    try {
+      await saveSettings({
+        maxMonthlyReward: maxReward,
+        weeklyDeduction,
+        minScoreForReward: minScore,
+      });
+      addToast('Reward system configuration saved to Supabase!', 'success', 'Settings Saved');
+    } catch (err) {
+      addToast(err.message || 'Failed to save settings.', 'danger', 'Error');
+    }
+  };
+
+  const handleSaveProfile = async (e) => {
+    e.preventDefault();
+    if (!profileForm.name.trim()) {
+      addToast('Name cannot be empty.', 'danger', 'Validation Error');
       return;
     }
-    updateAdminProfile(profileForm);
-    addToast('Your Administrator profile was updated successfully!', 'success', 'Profile Updated');
+    try {
+      await updateAdminProfile(profileForm);
+      setProfileForm((p) => ({ ...p, password: '' }));
+      addToast('Your Administrator profile was updated successfully!', 'success', 'Profile Updated');
+    } catch (err) {
+      addToast(err.message || 'Failed to update profile.', 'danger', 'Error');
+    }
   };
 
   const handleAvatarUpload = (e) => {
@@ -87,31 +163,38 @@ export function SettingsPage() {
     const reader = new FileReader();
     reader.onload = (ev) => {
       setAvatarPreview(ev.target.result);
-      setProfileForm(prev => ({ ...prev, avatar: ev.target.result }));
+      setProfileForm((prev) => ({ ...prev, avatar: ev.target.result }));
     };
     reader.readAsDataURL(file);
   };
 
-  const handleCreateAdmin = (e) => {
+  const handleCreateAdmin = async (e) => {
     e.preventDefault();
     if (!newAdminForm.id.trim() || !newAdminForm.password || !newAdminForm.name.trim()) {
       addToast('Please provide Admin ID, Name, and Password.', 'danger', 'Missing Info');
       return;
     }
-
-    addAdmin(newAdminForm);
-    addToast(`New Administrator "${newAdminForm.name}" created with ID: ${newAdminForm.id}!`, 'success', 'Admin Added');
-    setNewAdminForm({ id: '', name: '', email: '', department: 'Campus Security & Discipline', password: '' });
-    setNewAdminModal(false);
+    try {
+      await addAdmin(newAdminForm);
+      addToast(`New Administrator "${newAdminForm.name}" created with ID: ${newAdminForm.id}!`, 'success', 'Admin Added');
+      setNewAdminForm({ id: '', name: '', email: '', department: 'Campus Security & Discipline', password: '' });
+      setNewAdminModal(false);
+    } catch (err) {
+      addToast(err.message || 'Could not create admin.', 'danger', 'Error');
+    }
   };
 
-  const handleDeleteAdmin = (adminId, adminName) => {
-    if (adminId === '212224040141') {
+  const handleDeleteAdmin = async (adminId, loginId, adminName) => {
+    if (loginId === '212224040141') {
       addToast('The Primary Root Admin cannot be deleted.', 'warning', 'Protected Account');
       return;
     }
-    deleteAdmin(adminId);
-    addToast(`Admin "${adminName}" removed successfully.`, 'info', 'Admin Removed');
+    try {
+      await deleteAdmin(adminId);
+      addToast(`Admin "${adminName}" removed successfully.`, 'info', 'Admin Removed');
+    } catch (err) {
+      addToast(err.message || 'Could not remove admin.', 'danger', 'Error');
+    }
   };
 
   return (
@@ -119,7 +202,7 @@ export function SettingsPage() {
       <div>
         <h1 className="text-2xl font-black text-slate-900 dark:text-white">Admin System & Account Settings</h1>
         <p className="text-sm text-slate-500 dark:text-slate-400">
-          Saveetha Engineering College • Manage profile details, administrator accounts & scoring rules
+          Saveetha Engineering College • Manage profile details, administrator accounts, scoring rules & database health
         </p>
       </div>
 
@@ -155,8 +238,8 @@ export function SettingsPage() {
                 <input
                   type="text"
                   required
-                  value={profileForm.id}
-                  onChange={e => setProfileForm(p => ({ ...p, id: e.target.value }))}
+                  value={profileForm.loginId}
+                  onChange={(e) => setProfileForm((p) => ({ ...p, loginId: e.target.value }))}
                   className="w-full px-4 py-2.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm font-mono text-slate-900 dark:text-white focus:ring-2 focus:ring-blue-500 outline-none"
                 />
               </div>
@@ -167,7 +250,7 @@ export function SettingsPage() {
                   type="text"
                   required
                   value={profileForm.name}
-                  onChange={e => setProfileForm(p => ({ ...p, name: e.target.value }))}
+                  onChange={(e) => setProfileForm((p) => ({ ...p, name: e.target.value }))}
                   className="w-full px-4 py-2.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm text-slate-900 dark:text-white focus:ring-2 focus:ring-blue-500 outline-none"
                 />
               </div>
@@ -178,18 +261,18 @@ export function SettingsPage() {
                   type="email"
                   required
                   value={profileForm.email}
-                  onChange={e => setProfileForm(p => ({ ...p, email: e.target.value }))}
+                  onChange={(e) => setProfileForm((p) => ({ ...p, email: e.target.value }))}
                   className="w-full px-4 py-2.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm text-slate-900 dark:text-white focus:ring-2 focus:ring-blue-500 outline-none"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">Admin Password</label>
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">New Password (Optional)</label>
                 <input
-                  type="text"
-                  required
+                  type="password"
                   value={profileForm.password}
-                  onChange={e => setProfileForm(p => ({ ...p, password: e.target.value }))}
+                  placeholder="Leave blank to keep current"
+                  onChange={(e) => setProfileForm((p) => ({ ...p, password: e.target.value }))}
                   className="w-full px-4 py-2.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm font-mono text-slate-900 dark:text-white focus:ring-2 focus:ring-blue-500 outline-none"
                 />
               </div>
@@ -213,59 +296,60 @@ export function SettingsPage() {
             </div>
             <div>
               <h2 className="font-bold text-base text-slate-900 dark:text-white">Admin Accounts Roster</h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400">Manage all staff members with Administrator login privileges</p>
+              <p className="text-xs text-slate-500 dark:text-slate-400">Manage staff members with Administrator privileges</p>
             </div>
           </div>
 
-          <Button
-            variant="primary"
-            size="sm"
-            icon={UserPlus}
-            onClick={() => setNewAdminModal(true)}
-          >
+          <Button variant="primary" size="sm" icon={UserPlus} onClick={() => setNewAdminModal(true)}>
             Add New Admin
           </Button>
         </div>
 
         <div className="space-y-3">
-          {(adminsList || []).map((adm) => (
-            <div
-              key={adm.id}
-              className="flex items-center justify-between p-4 rounded-2xl bg-slate-50 dark:bg-slate-700/40 border border-slate-150 dark:border-slate-700 hover:border-blue-400 transition"
-            >
-              <div className="flex items-center gap-3">
-                <img
-                  src={adm.avatar || 'https://images.unsplash.com/photo-1472099645785-5658abf4ff4e?auto=format&fit=crop&q=80&w=300'}
-                  alt={adm.name}
-                  className="w-10 h-10 rounded-xl object-cover ring-2 ring-blue-500/30"
-                />
-                <div>
-                  <div className="flex items-center gap-2">
-                    <h3 className="font-extrabold text-sm text-slate-900 dark:text-white">{adm.name}</h3>
-                    {adm.id === '212224040141' && (
-                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 dark:bg-amber-950/50 text-amber-600 border border-amber-300 dark:border-amber-800">
-                        Root Admin
-                      </span>
-                    )}
-                  </div>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 font-mono">
-                    ID: <span className="text-blue-600 dark:text-blue-400 font-bold">{adm.id}</span> • Pass: {adm.password} • {adm.email}
-                  </p>
-                </div>
-              </div>
+          {(adminsList || []).map((adm) => {
+            const loginId = adm.login_id || adm.id;
+            const name = adm.full_name || adm.name;
+            const isRoot = loginId === '212224040141';
 
-              {adm.id !== '212224040141' && (
-                <Button
-                  variant="danger"
-                  size="sm"
-                  icon={Trash2}
-                  onClick={() => handleDeleteAdmin(adm.id, adm.name)}
-                >
-                  Remove
-                </Button>
-              )}
-            </div>
-          ))}
+            return (
+              <div
+                key={adm.id}
+                className="flex items-center justify-between p-4 rounded-2xl bg-slate-50 dark:bg-slate-700/40 border border-slate-150 dark:border-slate-700 hover:border-blue-400 transition"
+              >
+                <div className="flex items-center gap-3">
+                  <img
+                    src={adm.avatar_url || 'https://images.unsplash.com/photo-1472099645785-5658abf4ff4e?auto=format&fit=crop&q=80&w=300'}
+                    alt={name}
+                    className="w-10 h-10 rounded-xl object-cover ring-2 ring-blue-500/30"
+                  />
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <h3 className="font-extrabold text-sm text-slate-900 dark:text-white">{name}</h3>
+                      {isRoot && (
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 dark:bg-amber-950/50 text-amber-600 border border-amber-300 dark:border-amber-800">
+                          Root Admin
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 font-mono">
+                      ID: <span className="text-blue-600 dark:text-blue-400 font-bold">{loginId}</span> • {adm.email}
+                    </p>
+                  </div>
+                </div>
+
+                {!isRoot && (
+                  <Button
+                    variant="danger"
+                    size="sm"
+                    icon={Trash2}
+                    onClick={() => handleDeleteAdmin(adm.id, loginId, name)}
+                  >
+                    Remove
+                  </Button>
+                )}
+              </div>
+            );
+          })}
         </div>
       </Card>
 
@@ -277,7 +361,7 @@ export function SettingsPage() {
           </div>
           <div>
             <h2 className="font-bold text-base text-slate-900 dark:text-white">Reward & Penalty Thresholds</h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400">Parameters governing monthly student reward points</p>
+            <p className="text-xs text-slate-500 dark:text-slate-400">Persisted parameters governing monthly student reward points</p>
           </div>
         </div>
 
@@ -337,6 +421,68 @@ export function SettingsPage() {
         </form>
       </Card>
 
+      {/* 4. Multi-Database Health, Independent Quotas & Backup */}
+      <Card>
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6 pb-4 border-b border-slate-100 dark:border-slate-700">
+          <div className="flex items-center gap-3">
+            <div className="p-2.5 rounded-xl bg-blue-50 dark:bg-blue-950/50 text-blue-600 dark:text-blue-400">
+              <Database className="w-6 h-6" />
+            </div>
+            <div>
+              <h2 className="font-bold text-base text-slate-900 dark:text-white">Multi-Database Health & Quotas</h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Independent free-tier monitoring (Supabase 500 MB + MongoDB Atlas M0 512 MB)
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <Button variant="outline" size="sm" icon={RefreshCw} onClick={fetchDbHealth} disabled={healthLoading}>
+              Refresh Health
+            </Button>
+            <Button variant="outline" size="sm" icon={Activity} onClick={handleRecoverMongo} disabled={healthLoading}>
+              Recover MongoDB
+            </Button>
+            <Button variant="primary" size="sm" icon={Download} onClick={handleExportBackup}>
+              Export Backup
+            </Button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700">
+            <div className="flex items-center justify-between mb-2">
+              <span className="font-bold text-sm text-slate-900 dark:text-white">Supabase PostgreSQL (Primary)</span>
+              <span className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${
+                dbHealth?.supabase?.status === 'healthy'
+                  ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-400'
+                  : 'bg-amber-50 text-amber-700'
+              }`}>
+                {dbHealth?.supabase?.status || 'checking'} {dbHealth?.supabase?.latencyMs ? `• ${dbHealth.supabase.latencyMs}ms` : ''}
+              </span>
+            </div>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Storage: {dbHealth?.supabase?.quota ? `${dbHealth.supabase.quota.usedMb} / ${dbHealth.supabase.quota.limitMb} MB (${dbHealth.supabase.quota.utilizationPct}%)` : '—'}
+            </p>
+          </div>
+
+          <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700">
+            <div className="flex items-center justify-between mb-2">
+              <span className="font-bold text-sm text-slate-900 dark:text-white">MongoDB Atlas M0 (Documents)</span>
+              <span className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${
+                dbHealth?.mongodb?.status === 'healthy'
+                  ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-400'
+                  : 'bg-amber-50 text-amber-700'
+              }`}>
+                {dbHealth?.mongodb?.status || 'checking'} {dbHealth?.mongodb?.latencyMs ? `• ${dbHealth.mongodb.latencyMs}ms` : ''}
+              </span>
+            </div>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Storage: {dbHealth?.mongodb?.quota ? `${dbHealth.mongodb.quota.usedMb} / ${dbHealth.mongodb.quota.limitMb} MB (${dbHealth.mongodb.quota.utilizationPct}%)` : dbHealth?.mongodb?.error || '—'}
+            </p>
+          </div>
+        </div>
+      </Card>
+
       {/* Add Admin Modal */}
       <Modal
         isOpen={newAdminModal}
@@ -346,56 +492,49 @@ export function SettingsPage() {
       >
         <form onSubmit={handleCreateAdmin} className="space-y-4">
           <div>
-            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-              Admin Login ID *
-            </label>
+            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">Admin Login ID *</label>
             <input
               type="text"
               required
               value={newAdminForm.id}
-              onChange={e => setNewAdminForm(p => ({ ...p, id: e.target.value }))}
+              onChange={(e) => setNewAdminForm((p) => ({ ...p, id: e.target.value }))}
               placeholder="e.g. 212224040150 or admin_dean"
               className="w-full px-4 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm font-mono text-slate-900 dark:text-white focus:ring-2 focus:ring-blue-500 outline-none"
             />
           </div>
 
           <div>
-            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-              Administrator Name *
-            </label>
+            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">Administrator Name *</label>
             <input
               type="text"
               required
               value={newAdminForm.name}
-              onChange={e => setNewAdminForm(p => ({ ...p, name: e.target.value }))}
+              onChange={(e) => setNewAdminForm((p) => ({ ...p, name: e.target.value }))}
               placeholder="e.g. Prof. Anand Kumar"
               className="w-full px-4 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm text-slate-900 dark:text-white focus:ring-2 focus:ring-blue-500 outline-none"
             />
           </div>
 
           <div>
-            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-              Email Address
-            </label>
+            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">Email Address</label>
             <input
               type="email"
               value={newAdminForm.email}
-              onChange={e => setNewAdminForm(p => ({ ...p, email: e.target.value }))}
+              onChange={(e) => setNewAdminForm((p) => ({ ...p, email: e.target.value }))}
               placeholder="e.g. anand.discipline@saveetha.ac.in"
               className="w-full px-4 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm text-slate-900 dark:text-white focus:ring-2 focus:ring-blue-500 outline-none"
             />
           </div>
 
           <div>
-            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-              Login Password *
-            </label>
+            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">Login Password *</label>
             <input
-              type="text"
+              type="password"
               required
+              minLength={6}
               value={newAdminForm.password}
-              onChange={e => setNewAdminForm(p => ({ ...p, password: e.target.value }))}
-              placeholder="Set secure password"
+              onChange={(e) => setNewAdminForm((p) => ({ ...p, password: e.target.value }))}
+              placeholder="Minimum 6 characters"
               className="w-full px-4 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm font-mono text-slate-900 dark:text-white focus:ring-2 focus:ring-blue-500 outline-none"
             />
           </div>

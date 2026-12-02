@@ -1,17 +1,9 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
-import defaultStudents from '../data/students.json';
-import defaultDepartments from '../data/departments.json';
 import { supabase, isCloudConfigured } from '../utils/supabaseClient';
-
-import defaultCameras from '../data/cameras.json';
+import { apiRequest } from '../utils/apiClient';
+import { useAuth } from './AuthContext';
 
 const StudentDBContext = createContext();
-
-const STORAGE_KEY_STUDENTS = 'queuesense_students_cache';
-const STORAGE_KEY_DEPTS = 'queuesense_departments_cache';
-const STORAGE_KEY_VIOLATIONS = 'queuesense_violations_cache';
-const STORAGE_KEY_CAMERAS = 'queuesense_cameras_cache';
-const STORAGE_KEY_ZONE = 'queuesense_camera_zone_config';
 
 const DEFAULT_ZONE_CONFIG = {
   zoneX: 15,
@@ -22,564 +14,323 @@ const DEFAULT_ZONE_CONFIG = {
   penaltyTime: 5,
 };
 
-// Helper to normalize department objects
 function createDeptMap(departments) {
   const map = new Map();
-  departments.forEach(d => map.set(d.id, d));
+  departments.forEach((d) => map.set(d.id, d));
   return map;
 }
 
-// Initial fallback loader for students
-function loadInitialStudents() {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY_STUDENTS);
-    if (raw) return JSON.parse(raw);
-  } catch {/* ignore */}
-  return defaultStudents.map(s => ({
-    ...s,
-    username: s.username || s.name.toLowerCase().replace(/\s+/g, '.'),
-    password: s.password || 'student123',
-    facePhoto: s.facePhoto || s.avatar || null,
-    faceDescriptor: s.faceDescriptor || null,
-  }));
+function mapStudentRow(s, deptMap, faceMap) {
+  const face = faceMap?.get(s.id);
+  return {
+    id: s.id,
+    username: s.username || s.register_number,
+    name: s.name,
+    registerNumber: s.register_number,
+    departmentId: s.department_id,
+    department: deptMap.get(s.department_id)?.name || s.departments?.name || s.department_id,
+    email: s.email,
+    phone: s.phone,
+    avatar: s.avatar_url,
+    facePhoto: face?.photo_path || s.avatar_url || null,
+    faceDescriptor: face?.descriptor?.length ? face.descriptor : null,
+    queueScore: Number(s.queue_score ?? 80),
+    monthlyRewardPoints: Number(s.monthly_reward_points ?? 0),
+    maxMonthlyReward: Number(s.max_monthly_reward ?? 50),
+    weeklyDeduction: Number(s.weekly_deduction ?? 0),
+    isEligibleForReward: Boolean(s.is_eligible_for_reward ?? Number(s.queue_score ?? 80) >= 90),
+    currentQueueStatus: s.current_queue_status || 'Proper Queue',
+    joinDate: s.join_date,
+  };
 }
 
-// Initial fallback loader for departments
-function loadInitialDepartments() {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY_DEPTS);
-    if (raw) return JSON.parse(raw);
-  } catch {/* ignore */}
-  return defaultDepartments;
-}
-
-// Initial fallback loader for violations
-function loadInitialViolations() {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY_VIOLATIONS);
-    if (raw) return JSON.parse(raw);
-  } catch {/* ignore */}
-  return [];
-}
-
-// Initial fallback loader for cameras
-function loadInitialCameras() {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY_CAMERAS);
-    if (raw) return JSON.parse(raw);
-  } catch {/* ignore */}
-  return defaultCameras;
-}
-
-// Initial loader for shared camera zone settings
-function loadInitialZoneConfig() {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY_ZONE);
-    if (raw) return JSON.parse(raw);
-  } catch {/* ignore */}
-  return DEFAULT_ZONE_CONFIG;
+function mapCameraRow(c) {
+  return {
+    id: c.id,
+    name: c.name,
+    location: c.location,
+    streamType: c.stream_type || 'webcam',
+    streamUrl: c.stream_url || null,
+    isOnline: c.is_active ?? true,
+    fps: c.fps || 30,
+    confidence: Number(c.confidence) || 98.5,
+    status: 'Normal',
+    queueStatus: 'Proper Queue',
+    peopleCount: 0,
+    virtualLineActive: true,
+    lastIncident: 'None today',
+    zoneX: c.zone_x ?? DEFAULT_ZONE_CONFIG.zoneX,
+    zoneY: c.zone_y ?? DEFAULT_ZONE_CONFIG.zoneY,
+    zoneWidth: c.zone_width ?? DEFAULT_ZONE_CONFIG.zoneWidth,
+    zoneHeight: c.zone_height ?? DEFAULT_ZONE_CONFIG.zoneHeight,
+    penaltyPoints: c.penalty_points ?? DEFAULT_ZONE_CONFIG.penaltyPoints,
+    penaltyTime: c.penalty_time ?? DEFAULT_ZONE_CONFIG.penaltyTime,
+  };
 }
 
 export function StudentDBProvider({ children }) {
-  const [departments, setDepartments] = useState(loadInitialDepartments);
-  const [students, setStudents] = useState(loadInitialStudents);
-  const [violations, setViolations] = useState(loadInitialViolations);
-  const [cameras, setCameras] = useState(loadInitialCameras);
-  const [zoneConfig, setZoneConfig] = useState(loadInitialZoneConfig);
-  const [cloudConnected, setCloudConnected] = useState(true);
-  const [loading, setLoading] = useState(true);
+  const { user, updateStudentPoints } = useAuth();
 
-  // Sync caches
-  useEffect(() => {
-    localStorage.setItem(STORAGE_KEY_STUDENTS, JSON.stringify(students));
-  }, [students]);
+  const [departments, setDepartments] = useState([]);
+  const [students, setStudents] = useState([]);
+  const [violations, setViolations] = useState([]);
+  const [cameras, setCameras] = useState([]);
+  const [adminsList, setAdminsList] = useState([]);
+  const [settings, setSettings] = useState({
+    maxMonthlyReward: 50,
+    weeklyDeduction: 15,
+    minScoreForReward: 90,
+    violationCooldownSec: 12,
+  });
+  const [perks, setPerks] = useState([]);
+  const [redemptions, setRedemptions] = useState([]);
+  const [notifications, setNotifications] = useState([]);
+  const [cloudConnected, setCloudConnected] = useState(false);
+  const [loading, setLoading] = useState(false);
 
-  useEffect(() => {
-    localStorage.setItem(STORAGE_KEY_DEPTS, JSON.stringify(departments));
-  }, [departments]);
-
-  useEffect(() => {
-    localStorage.setItem(STORAGE_KEY_VIOLATIONS, JSON.stringify(violations));
-  }, [violations]);
-
-  useEffect(() => {
-    localStorage.setItem(STORAGE_KEY_CAMERAS, JSON.stringify(cameras));
-  }, [cameras]);
-
-  useEffect(() => {
-    localStorage.setItem(STORAGE_KEY_ZONE, JSON.stringify(zoneConfig));
-  }, [zoneConfig]);
-
-  // Update queue zone config for a specific camera (or default) across admin and HDMI display tabs
-  const updateZoneConfig = useCallback((newConfig, cameraId = 'CAM-01') => {
-    setZoneConfig(prev => {
-      const isCameraSpecific = typeof cameraId === 'string';
-      const updated = isCameraSpecific
-        ? { ...prev, [cameraId]: { ...(prev[cameraId] || DEFAULT_ZONE_CONFIG), ...newConfig } }
-        : { ...prev, ...newConfig };
-      
-      localStorage.setItem(STORAGE_KEY_ZONE, JSON.stringify(updated));
-      return updated;
-    });
-  }, []);
-
-  const getCameraZoneConfig = useCallback((cameraId = 'CAM-01') => {
-    if (zoneConfig && zoneConfig[cameraId]) {
-      return zoneConfig[cameraId];
-    }
-    return {
-      zoneX: zoneConfig?.zoneX ?? DEFAULT_ZONE_CONFIG.zoneX,
-      zoneY: zoneConfig?.zoneY ?? DEFAULT_ZONE_CONFIG.zoneY,
-      zoneWidth: zoneConfig?.zoneWidth ?? DEFAULT_ZONE_CONFIG.zoneWidth,
-      zoneHeight: zoneConfig?.zoneHeight ?? DEFAULT_ZONE_CONFIG.zoneHeight,
-      penaltyPoints: zoneConfig?.penaltyPoints ?? DEFAULT_ZONE_CONFIG.penaltyPoints,
-      penaltyTime: zoneConfig?.penaltyTime ?? DEFAULT_ZONE_CONFIG.penaltyTime,
-    };
-  }, [zoneConfig]);
-
-  // Update camera details (e.g. stream_url, name, location) in cloud & local state
-  const updateCamera = useCallback(async (cameraId, updates) => {
-    setCameras(prev => prev.map(c => c.id === cameraId ? { ...c, ...updates } : c));
-
-    if (isCloudConfigured && supabase) {
-      try {
-        const cloudPayload = {};
-        if (updates.name) cloudPayload.name = updates.name;
-        if (updates.location) cloudPayload.location = updates.location;
-        if (updates.streamType || updates.stream_type) cloudPayload.stream_type = updates.streamType || updates.stream_type;
-        if (updates.streamUrl !== undefined || updates.stream_url !== undefined) cloudPayload.stream_url = updates.streamUrl ?? updates.stream_url;
-        if (updates.isOnline !== undefined || updates.is_active !== undefined) cloudPayload.is_active = updates.isOnline ?? updates.is_active;
-
-        await supabase.from('cameras').update(cloudPayload).eq('id', cameraId);
-      } catch (err) {
-        console.error('[QueueSense] Failed to update camera in cloud:', err);
-      }
-    }
-  }, []);
-
-  // Listen to cross-tab storage events so changes reflect instantly across tabs
-  useEffect(() => {
-    const handleStorageChange = (e) => {
-      if (e.key === STORAGE_KEY_ZONE && e.newValue) {
-        try { setZoneConfig(JSON.parse(e.newValue)); } catch {/* skip */}
-      } else if (e.key === STORAGE_KEY_STUDENTS && e.newValue) {
-        try { setStudents(JSON.parse(e.newValue)); } catch {/* skip */}
-      } else if (e.key === STORAGE_KEY_DEPTS && e.newValue) {
-        try { setDepartments(JSON.parse(e.newValue)); } catch {/* skip */}
-      } else if (e.key === STORAGE_KEY_VIOLATIONS && e.newValue) {
-        try { setViolations(JSON.parse(e.newValue)); } catch {/* skip */}
-      } else if (e.key === STORAGE_KEY_CAMERAS && e.newValue) {
-        try { setCameras(JSON.parse(e.newValue)); } catch {/* skip */}
-      }
-    };
-
-    window.addEventListener('storage', handleStorageChange);
-    return () => window.removeEventListener('storage', handleStorageChange);
-  }, []);
-
-  // Load from Supabase Cloud if configured
   const fetchCloudData = useCallback(async () => {
-    if (!isCloudConfigured || !supabase) return;
+    if (!user) {
+      setStudents([]);
+      setViolations([]);
+      setCameras([]);
+      setAdminsList([]);
+      setNotifications([]);
+      setRedemptions([]);
+      setLoading(false);
+      return;
+    }
+
+    setLoading(true);
     try {
-      setLoading(true);
+      if (user.role === 'admin') {
+        const data = await apiRequest('/api/admin/overview');
+        const depts = data.departments || [];
+        const deptMap = createDeptMap(depts);
+        const faceMap = new Map((data.faceData || []).map((f) => [f.student_id, f]));
 
-      // Fetch Departments
-      const { data: deptData, error: deptError } = await supabase
-        .from('departments')
-        .select('*')
-        .order('name');
-      
-      if (!deptError && deptData && deptData.length > 0) {
-        setDepartments(deptData);
+        setDepartments(depts);
+        setCameras((data.cameras || []).map(mapCameraRow));
+        setStudents((data.students || []).map((s) => mapStudentRow(s, deptMap, faceMap)));
+        setViolations(data.violations || []);
+        setAdminsList(data.admins || []);
+        setPerks(data.perks || []);
+        if (data.settings) {
+          setSettings({
+            maxMonthlyReward: data.settings.max_monthly_reward ?? 50,
+            weeklyDeduction: data.settings.weekly_deduction ?? 15,
+            minScoreForReward: data.settings.min_score_for_reward ?? 90,
+            violationCooldownSec: data.settings.violation_cooldown_sec ?? 12,
+          });
+        }
+        setCloudConnected(true);
+      } else if (user.role === 'student') {
+        const data = await apiRequest('/api/student/dashboard');
+        const deptMap = new Map();
+        if (data.student?.department_id) {
+          deptMap.set(data.student.department_id, {
+            id: data.student.department_id,
+            name: data.student.departments?.name || data.student.department_id,
+          });
+        }
+        setStudents(data.student ? [mapStudentRow(data.student, deptMap)] : []);
+        setViolations(data.violations || []);
+        setNotifications(data.notifications || []);
+        setPerks(data.perks || []);
+        setRedemptions(data.redemptions || []);
+        setCloudConnected(true);
       }
-
-      // Fetch Cameras
-      const { data: camData, error: camError } = await supabase
-        .from('cameras')
-        .select('*')
-        .order('id');
-
-      if (!camError && camData && camData.length > 0) {
-        const mappedCameras = camData.map(c => ({
-          id: c.id,
-          name: c.name,
-          location: c.location,
-          streamType: c.stream_type || 'webcam',
-          streamUrl: c.stream_url || null,
-          isOnline: c.is_active ?? true,
-          fps: c.fps || 30,
-          confidence: Number(c.confidence) || 98.5,
-          status: 'Normal',
-          queueStatus: 'Proper Queue',
-          peopleCount: 0,
-          virtualLineActive: true,
-          lastIncident: 'None today',
-        }));
-        setCameras(mappedCameras);
-        try { localStorage.setItem(STORAGE_KEY_CAMERAS, JSON.stringify(mappedCameras)); } catch {/* ignore */}
-      }
-
-      // Fetch Students
-      const { data: stuData, error: stuError } = await supabase
-        .from('students')
-        .select('*')
-        .order('name');
-
-      if (!stuError && stuData) {
-        const currentDepts = (deptData && deptData.length > 0) ? deptData : departments;
-        const mappedStudents = stuData.map(s => ({
-          id: s.id,
-          username: s.username || s.name.toLowerCase().replace(/\s+/g, '.'),
-          password: s.password || 'student123',
-          name: s.name,
-          registerNumber: s.register_number,
-          departmentId: s.department_id,
-          department: currentDepts?.find(d => d.id === s.department_id)?.name || s.department_id,
-          email: s.email,
-          phone: s.phone,
-          avatar: s.avatar,
-          facePhoto: s.face_photo,
-          faceDescriptor: s.face_descriptor,
-          queueScore: Number(s.queue_score) || 80,
-          monthlyRewardPoints: Number(s.monthly_reward_points) || 0,
-          maxMonthlyReward: Number(s.max_monthly_reward) || 50,
-          weeklyDeduction: Number(s.weekly_deduction) || 0,
-          isEligibleForReward: Boolean(s.is_eligible_for_reward ?? (Number(s.queue_score) >= 90)),
-          currentQueueStatus: s.current_queue_status || 'Proper Queue',
-          joinDate: s.join_date,
-        }));
-        setStudents(mappedStudents);
-        try {
-          localStorage.setItem(STORAGE_KEY_STUDENTS, JSON.stringify(mappedStudents));
-        } catch {/* ignore */}
-      }
-
-      // Fetch Violations
-      const { data: violData, error: violError } = await supabase
-        .from('violations')
-        .select('*')
-        .order('timestamp', { ascending: false })
-        .limit(100);
-
-      if (!violError && violData) {
-        setViolations(violData);
-      }
-
-      setCloudConnected(true);
     } catch (err) {
-      console.warn('[QueueSense Cloud] Fetch failed:', err);
+      console.warn('[QueueSense API] Sync failed:', err.message);
       setCloudConnected(false);
     } finally {
       setLoading(false);
     }
-  }, [departments]);
+  }, [user]);
 
-  // Setup Realtime Subscription on Cloud
   useEffect(() => {
-    if (!isCloudConfigured || !supabase) return;
     fetchCloudData();
+  }, [fetchCloudData]);
+
+  // Realtime listener using authenticated Supabase JWT
+  useEffect(() => {
+    if (!isCloudConfigured || !user) return;
 
     const channel = supabase
-      .channel('queuesense-db-changes')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'students' }, (payload) => {
-        if (payload.eventType === 'UPDATE' && payload.new) {
-          setStudents(prev => prev.map(s => s.id === payload.new.id ? {
-            ...s,
-            queueScore: payload.new.queue_score,
-            weeklyDeduction: payload.new.weekly_deduction,
-            monthlyRewardPoints: payload.new.monthly_reward_points,
-            currentQueueStatus: payload.new.current_queue_status,
-            name: payload.new.name,
-            registerNumber: payload.new.register_number,
-            departmentId: payload.new.department_id,
-            email: payload.new.email,
-            phone: payload.new.phone,
-            avatar: payload.new.avatar,
-            facePhoto: payload.new.face_photo,
-            faceDescriptor: payload.new.face_descriptor,
-          } : s));
-        } else {
-          fetchCloudData();
-        }
-      })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'departments' }, () => {
+      .channel(`queuesense-live-${user.id}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'violations' }, () => {
         fetchCloudData();
       })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'cameras' }, () => {
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'students' }, () => {
         fetchCloudData();
       })
-      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'violations' }, (payload) => {
-        if (payload.new) {
-          setViolations(prev => [payload.new, ...prev]);
-        }
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'notifications' }, () => {
+        if (user.role === 'student') fetchCloudData();
       })
       .subscribe();
 
     return () => {
       supabase.removeChannel(channel);
     };
-  }, [fetchCloudData]);
+  }, [user, fetchCloudData]);
 
-  // Ensure department exists or create it
-  const ensureDepartment = useCallback(async (deptName) => {
-    if (!deptName || !deptName.trim()) return 'DEPT_GEN';
-    const cleanName = deptName.trim();
-    const existing = departments.find(
-      d => d.name.toLowerCase() === cleanName.toLowerCase() || d.code.toLowerCase() === cleanName.toLowerCase()
-    );
-    if (existing) return existing.id;
-
-    // Generate code and ID
-    const code = cleanName.split(' ').map(w => w[0]).join('').toUpperCase().slice(0, 8) || 'DEPT';
-    const id = `DEPT_${cleanName.replace(/[^a-zA-Z0-9]/g, '_').toUpperCase().slice(0, 20)}_${Date.now().toString().slice(-4)}`;
-    const newDept = { id, name: cleanName, code };
-
-    // Update locally
-    setDepartments(prev => [...prev, newDept]);
-
-    // Update cloud if active
-    if (isCloudConfigured && supabase) {
-      try {
-        await supabase.from('departments').insert([newDept]);
-      } catch (e) {
-        console.error('[QueueSense] Cloud department insert error:', e);
-      }
-    }
-
-    return id;
-  }, [departments]);
-
-  // Add a new student
+  // ─── Admin Operations ──────────────────────────────────────────────────────
   const addStudent = async (studentData) => {
-    const deptId = studentData.departmentId || await ensureDepartment(studentData.department);
-    const deptObj = departments.find(d => d.id === deptId);
-    const deptName = deptObj ? deptObj.name : (studentData.department || 'General');
-
-    const newStudent = {
-      ...studentData,
-      id: studentData.id || `STU${Date.now()}`,
-      departmentId: deptId,
-      department: deptName,
-      queueScore: studentData.queueScore ?? 80,
-      monthlyRewardPoints: studentData.monthlyRewardPoints ?? 0,
-      maxMonthlyReward: 50,
-      weeklyDeduction: 0,
-      isEligibleForReward: (studentData.queueScore ?? 80) >= 90,
-      currentQueueStatus: 'Proper Queue',
-      joinDate: new Date().toISOString().split('T')[0],
-      faceDescriptor: studentData.faceDescriptor || null,
-      username: studentData.username || studentData.name.toLowerCase().replace(/\s+/g, '.'),
-      password: studentData.password || 'student123',
-    };
-
-    setStudents(prev => [...prev, newStudent]);
-
-    // Push to Supabase Cloud
-    if (isCloudConfigured && supabase) {
-      try {
-        await supabase.from('students').insert([{
-          id: newStudent.id,
-          username: newStudent.username,
-          password: newStudent.password,
-          name: newStudent.name,
-          register_number: newStudent.registerNumber,
-          department_id: deptId,
-          email: newStudent.email || null,
-          phone: newStudent.phone || null,
-          avatar: newStudent.avatar || null,
-          face_photo: newStudent.facePhoto || null,
-          face_descriptor: newStudent.faceDescriptor || null,
-          queue_score: newStudent.queueScore,
-          monthly_reward_points: newStudent.monthlyRewardPoints,
-          max_monthly_reward: newStudent.maxMonthlyReward,
-          weekly_deduction: newStudent.weeklyDeduction,
-          is_eligible_for_reward: newStudent.isEligibleForReward,
-          current_queue_status: newStudent.currentQueueStatus,
-          join_date: newStudent.joinDate,
-        }]);
-      } catch (err) {
-        console.error('[QueueSense] Cloud add student error:', err);
-      }
-    }
-
-    return newStudent;
+    const res = await apiRequest('/api/admin/students', {
+      method: 'POST',
+      body: JSON.stringify(studentData),
+    });
+    await fetchCloudData();
+    return res.student;
   };
 
-  // Update existing student
   const updateStudent = async (id, updates) => {
-    let deptId = updates.departmentId;
-    let deptName = updates.department;
-
-    if (updates.department && !deptId) {
-      deptId = await ensureDepartment(updates.department);
-      const d = departments.find(item => item.id === deptId);
-      deptName = d ? d.name : updates.department;
-    }
-
-    setStudents(prev =>
-      prev.map(s => {
-        if (s.id !== id) return s;
-        const newScore = updates.queueScore !== undefined ? updates.queueScore : s.queueScore;
-        return {
-          ...s,
-          ...updates,
-          departmentId: deptId || s.departmentId,
-          department: deptName || s.department,
-          queueScore: newScore,
-          isEligibleForReward: newScore >= 90,
-        };
-      })
-    );
-
-    // Push updates to cloud
-    if (isCloudConfigured && supabase) {
-      const cloudUpdates = {};
-      if (updates.username) cloudUpdates.username = updates.username;
-      if (updates.password) cloudUpdates.password = updates.password;
-      if (updates.name) cloudUpdates.name = updates.name;
-      if (updates.registerNumber) cloudUpdates.register_number = updates.registerNumber;
-      if (deptId) cloudUpdates.department_id = deptId;
-      if (updates.email !== undefined) cloudUpdates.email = updates.email;
-      if (updates.phone !== undefined) cloudUpdates.phone = updates.phone;
-      if (updates.avatar !== undefined) cloudUpdates.avatar = updates.avatar;
-      if (updates.facePhoto !== undefined) cloudUpdates.face_photo = updates.facePhoto;
-      if (updates.faceDescriptor !== undefined) cloudUpdates.face_descriptor = updates.faceDescriptor;
-      if (updates.queueScore !== undefined) {
-        cloudUpdates.queue_score = updates.queueScore;
-        cloudUpdates.is_eligible_for_reward = updates.queueScore >= 90;
-      }
-      if (updates.weeklyDeduction !== undefined) cloudUpdates.weekly_deduction = updates.weeklyDeduction;
-      if (updates.monthlyRewardPoints !== undefined) cloudUpdates.monthly_reward_points = updates.monthlyRewardPoints;
-
-      try {
-        await supabase.from('students').update(cloudUpdates).eq('id', id);
-      } catch (err) {
-        console.error('[QueueSense] Cloud update student error:', err);
-      }
-    }
+    const res = await apiRequest(`/api/admin/students/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(updates),
+    });
+    await fetchCloudData();
+    return res.student;
   };
 
-  // Delete student
+  const resetStudentPassword = async (id, newPassword) => {
+    await apiRequest(`/api/admin/students/${id}/reset-password`, {
+      method: 'POST',
+      body: JSON.stringify({ newPassword }),
+    });
+  };
+
   const deleteStudent = async (id) => {
-    setStudents(prev => prev.filter(s => s.id !== id));
-    if (isCloudConfigured && supabase) {
+    await apiRequest(`/api/admin/students/${id}`, { method: 'DELETE' });
+    setStudents((prev) => prev.filter((s) => s.id !== id));
+  };
+
+  const saveFaceDescriptor = async (id, descriptor) => {
+    await apiRequest(`/api/admin/students/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ faceDescriptor: descriptor }),
+    });
+    setStudents((prev) => prev.map((s) => (s.id === id ? { ...s, faceDescriptor: descriptor } : s)));
+  };
+
+  const updateCamera = async (cameraId, updates) => {
+    setCameras((prev) => prev.map((c) => (c.id === cameraId ? { ...c, ...updates } : c)));
+    await apiRequest(`/api/admin/cameras/${cameraId}`, {
+      method: 'PUT',
+      body: JSON.stringify(updates),
+    });
+  };
+
+  const getCameraZoneConfig = useCallback(
+    (cameraId = 'CAM-01') => {
+      const cam = cameras.find((c) => c.id === cameraId);
+      if (!cam) return DEFAULT_ZONE_CONFIG;
+      return {
+        zoneX: cam.zoneX ?? DEFAULT_ZONE_CONFIG.zoneX,
+        zoneY: cam.zoneY ?? DEFAULT_ZONE_CONFIG.zoneY,
+        zoneWidth: cam.zoneWidth ?? DEFAULT_ZONE_CONFIG.zoneWidth,
+        zoneHeight: cam.zoneHeight ?? DEFAULT_ZONE_CONFIG.zoneHeight,
+        penaltyPoints: cam.penaltyPoints ?? DEFAULT_ZONE_CONFIG.penaltyPoints,
+        penaltyTime: cam.penaltyTime ?? DEFAULT_ZONE_CONFIG.penaltyTime,
+      };
+    },
+    [cameras]
+  );
+
+  const updateZoneConfig = useCallback(
+    async (newConfig, cameraId = 'CAM-01') => {
+      setCameras((prev) => prev.map((c) => (c.id === cameraId ? { ...c, ...newConfig } : c)));
       try {
-        await supabase.from('students').delete().eq('id', id);
+        await apiRequest(`/api/admin/cameras/${cameraId}`, {
+          method: 'PUT',
+          body: JSON.stringify(newConfig),
+        });
       } catch (err) {
-        console.error('[QueueSense] Cloud delete student error:', err);
+        console.warn('[QueueSense] Zone sync failed:', err.message);
       }
+    },
+    []
+  );
+
+  const saveSettings = async (newSettings) => {
+    const res = await apiRequest('/api/admin/settings', {
+      method: 'PUT',
+      body: JSON.stringify(newSettings),
+    });
+    if (res.settings) {
+      setSettings({
+        maxMonthlyReward: res.settings.max_monthly_reward,
+        weeklyDeduction: res.settings.weekly_deduction,
+        minScoreForReward: res.settings.min_score_for_reward,
+        violationCooldownSec: res.settings.violation_cooldown_sec,
+      });
     }
+    return res.settings;
   };
 
-  // Record a CCTV violation event in cloud & local database
-  const recordViolation = async ({ studentId, studentName, registerNumber, departmentId, cameraId, cameraName, penaltyPoints, reason }) => {
-    const violationPayload = {
-      student_id: studentId || null,
-      student_name: studentName,
-      register_number: registerNumber || null,
-      department_id: departmentId || null,
-      camera_id: cameraId || 'CAM-01',
-      camera_name: cameraName || 'Camera 01 (Lift 1 AI Vision Node)',
-      penalty_points: penaltyPoints || 15,
-      reason: reason || 'Queue Cut-In / Line Cross',
-    };
+  const addAdmin = async (newAdminData) => {
+    const res = await apiRequest('/api/admin/admins', {
+      method: 'POST',
+      body: JSON.stringify({
+        loginId: newAdminData.id || newAdminData.loginId,
+        name: newAdminData.name,
+        email: newAdminData.email,
+        department: newAdminData.department,
+        password: newAdminData.password,
+      }),
+    });
+    await fetchCloudData();
+    return res.admin;
+  };
 
-    // Push to Supabase Cloud
-    if (isCloudConfigured && supabase) {
-      try {
-        const { data, error } = await supabase.from('violations').insert([violationPayload]).select();
-        if (!error && data && data.length > 0) {
-          setViolations(prev => [data[0], ...prev.filter(v => v.id !== data[0].id)]);
-          return data[0];
-        }
-      } catch (e) {
-        console.error('[QueueSense] Cloud violation log error:', e);
-      }
+  const deleteAdmin = async (adminId) => {
+    await apiRequest(`/api/admin/admins/${adminId}`, { method: 'DELETE' });
+    setAdminsList((prev) => prev.filter((a) => a.id !== adminId));
+    return true;
+  };
+
+  const recordViolation = async ({ studentId, cameraId, reason, evidence = {} }) => {
+    const res = await apiRequest('/api/violations', {
+      method: 'POST',
+      body: JSON.stringify({
+        studentId,
+        cameraId: cameraId || 'CAM-01',
+        reason: reason || 'Queue Cut-In / Line Cross',
+        evidence,
+      }),
+    });
+    await fetchCloudData();
+    return res.violation;
+  };
+
+  // ─── Student Operations ────────────────────────────────────────────────────
+  const redeemPerk = async (perkId) => {
+    const res = await apiRequest('/api/student/perks/redeem', {
+      method: 'POST',
+      body: JSON.stringify({ perkId }),
+    });
+    if (user?.id) {
+      updateStudentPoints(user.id, res.newBalance);
     }
-
-    const localRecord = {
-      id: `VIOL_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`,
-      ...violationPayload,
-      timestamp: new Date().toISOString(),
-    };
-    setViolations(prev => [localRecord, ...prev]);
-    return localRecord;
+    await fetchCloudData();
+    return res;
   };
 
-  // Save face descriptor
-  const saveFaceDescriptor = (id, descriptor) => {
-    updateStudent(id, { faceDescriptor: descriptor });
+  const markNotificationRead = async (notifId) => {
+    await apiRequest(`/api/student/notifications/${notifId}/read`, { method: 'PATCH' });
+    setNotifications((prev) => prev.map((n) => (n.id === notifId ? { ...n, is_read: true } : n)));
   };
 
-  // Authenticate student by ID, Register Number, or Username + password
-  const authenticateStudent = async (loginId, password) => {
-    const cleanId = (loginId || '').trim().toLowerCase();
-    const cleanPass = (password || '').trim();
-
-    // 1. Check current memory / cache
-    let found = students.find(
-      s => ((s.username && s.username.toLowerCase() === cleanId) ||
-            (s.id && s.id.toLowerCase() === cleanId) ||
-            (s.registerNumber && s.registerNumber.toLowerCase() === cleanId)) &&
-            ((s.password || 'student123').trim() === cleanPass)
-    );
-
-    if (found) return found;
-
-    // 2. If not found in cache (e.g. freshly opened device), query Supabase directly
-    if (isCloudConfigured && supabase) {
-      try {
-        const { data, error } = await supabase
-          .from('students')
-          .select('*')
-          .or(`id.ilike.%${cleanId}%,register_number.ilike.%${cleanId}%,username.ilike.%${cleanId}%`)
-          .limit(1);
-
-        if (!error && data && data.length > 0) {
-          const s = data[0];
-          const expectedPass = (s.password || 'student123').trim();
-          if (expectedPass === cleanPass) {
-            const mapped = {
-              id: s.id,
-              username: s.username,
-              password: s.password || 'student123',
-              name: s.name,
-              registerNumber: s.register_number,
-              departmentId: s.department_id,
-              department: departments.find(d => d.id === s.department_id)?.name || s.department_id,
-              email: s.email,
-              phone: s.phone,
-              avatar: s.avatar,
-              facePhoto: s.face_photo,
-              faceDescriptor: s.face_descriptor,
-              queueScore: s.queue_score,
-              monthlyRewardPoints: s.monthly_reward_points,
-              maxMonthlyReward: s.max_monthly_reward,
-              weeklyDeduction: s.weekly_deduction,
-              isEligibleForReward: s.is_eligible_for_reward,
-              currentQueueStatus: s.current_queue_status,
-              joinDate: s.join_date,
-            };
-            // Cache it locally
-            setStudents(prev => [mapped, ...prev.filter(x => x.id !== mapped.id)]);
-            return mapped;
-          }
-        }
-      } catch (err) {
-        console.warn('Direct cloud login lookup failed:', err);
-      }
-    }
-
-    return null;
+  const markAllNotificationsRead = async () => {
+    await apiRequest('/api/student/notifications/read-all', { method: 'POST' });
+    setNotifications((prev) => prev.map((n) => ({ ...n, is_read: true })));
   };
 
-  // Compute Authoritative Department Statistics
+  // ─── Authoritative Department Stats ────────────────────────────────────────
   const getDepartmentStats = useCallback(() => {
     const deptMap = createDeptMap(departments);
     const counts = new Map();
 
-    // Group active students by department_id
-    students.forEach(s => {
+    students.forEach((s) => {
       const dId = s.departmentId || 'DEPT_UNKNOWN';
       if (!counts.has(dId)) {
         counts.set(dId, {
@@ -594,15 +345,12 @@ export function StudentDBProvider({ children }) {
       }
       const entry = counts.get(dId);
       entry.uniqueStudentIds.add(s.id);
-      entry.totalScore += (s.queueScore || 0);
-      entry.totalDeductions += (s.weeklyDeduction || 0);
-      if ((s.queueScore || 0) >= 90) {
-        entry.eligibleCount += 1;
-      }
+      entry.totalScore += s.queueScore || 0;
+      entry.totalDeductions += s.weeklyDeduction || 0;
+      if ((s.queueScore || 0) >= 90) entry.eligibleCount += 1;
     });
 
-    // Ensure all defined departments are represented
-    departments.forEach(d => {
+    departments.forEach((d) => {
       if (!counts.has(d.id)) {
         counts.set(d.id, {
           departmentId: d.id,
@@ -616,7 +364,7 @@ export function StudentDBProvider({ children }) {
       }
     });
 
-    const result = Array.from(counts.values()).map(entry => {
+    const result = Array.from(counts.values()).map((entry) => {
       const studentCount = entry.uniqueStudentIds.size;
       return {
         departmentId: entry.departmentId,
@@ -629,39 +377,46 @@ export function StudentDBProvider({ children }) {
       };
     });
 
-    // Sort by unique enrolled students descending, then avgScore descending
     result.sort((a, b) => b.totalStudents - a.totalStudents || b.avgScore - a.avgScore);
-
-    const topDepartment = result.length > 0 ? result[0] : null;
-
     return {
       departmentList: result,
-      topDepartment,
+      topDepartment: result.length > 0 ? result[0] : null,
     };
   }, [departments, students]);
 
   return (
-    <StudentDBContext.Provider value={{
-      students,
-      departments,
-      violations,
-      cameras,
-      updateCamera,
-      zoneConfig,
-      updateZoneConfig,
-      getCameraZoneConfig,
-      cloudConnected,
-      loading,
-      addStudent,
-      updateStudent,
-      deleteStudent,
-      saveFaceDescriptor,
-      authenticateStudent,
-      recordViolation,
-      ensureDepartment,
-      getDepartmentStats,
-      fetchCloudData,
-    }}>
+    <StudentDBContext.Provider
+      value={{
+        students,
+        departments,
+        violations,
+        cameras,
+        adminsList,
+        settings,
+        perks,
+        redemptions,
+        notifications,
+        cloudConnected,
+        loading,
+        addStudent,
+        updateStudent,
+        resetStudentPassword,
+        deleteStudent,
+        saveFaceDescriptor,
+        updateCamera,
+        getCameraZoneConfig,
+        updateZoneConfig,
+        saveSettings,
+        addAdmin,
+        deleteAdmin,
+        recordViolation,
+        redeemPerk,
+        markNotificationRead,
+        markAllNotificationsRead,
+        getDepartmentStats,
+        fetchCloudData,
+      }}
+    >
       {children}
     </StudentDBContext.Provider>
   );

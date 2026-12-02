@@ -4,7 +4,15 @@ import { Navbar } from '../components/layout/Navbar';
 import { useAuth } from '../context/AuthContext';
 
 export function StudentLayout() {
-  const { user } = useAuth();
+  const { user, authLoading } = useAuth();
+
+  if (authLoading) {
+    return (
+      <div className="min-h-screen bg-slate-950 text-white flex items-center justify-center text-sm font-semibold">
+        Verifying student session...
+      </div>
+    );
+  }
 
   if (!user || user.role !== 'student') {
     return <Navigate to="/login" replace />;

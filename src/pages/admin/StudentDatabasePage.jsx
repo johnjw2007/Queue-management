@@ -56,20 +56,24 @@ function StudentFormModal({ isOpen, onClose, editStudent = null }) {
     reader.readAsDataURL(file);
   };
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!form.name || !form.registerNumber || !form.username || !form.password) {
+    if (!form.name || !form.registerNumber || !form.username || (!isEdit && !form.password)) {
       addToast('Please fill in all required fields.', 'danger', 'Validation Error');
       return;
     }
-    if (isEdit) {
-      updateStudent(editStudent.id, { ...form, avatar: form.facePhoto || editStudent.avatar });
-      addToast(`Student "${form.name}" updated successfully.`, 'success', 'Student Updated');
-    } else {
-      addStudent({ ...form, avatar: form.facePhoto || null });
-      addToast(`Student "${form.name}" added to database.`, 'success', 'Student Added');
+    try {
+      if (isEdit) {
+        await updateStudent(editStudent.id, { ...form, avatarUrl: form.facePhoto || editStudent.avatar });
+        addToast(`Student "${form.name}" updated successfully.`, 'success', 'Student Updated');
+      } else {
+        await addStudent({ ...form, avatarUrl: form.facePhoto || null });
+        addToast(`Student "${form.name}" added to database.`, 'success', 'Student Added');
+      }
+      onClose();
+    } catch (err) {
+      addToast(err.message || 'Operation failed.', 'danger', 'Error');
     }
-    onClose();
   };
 
   const departments = [
@@ -170,7 +174,7 @@ function StudentFormModal({ isOpen, onClose, editStudent = null }) {
             <Key className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
             <span className="text-xs font-extrabold text-indigo-800 dark:text-indigo-300 uppercase tracking-wider">Login Credentials</span>
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div className={`grid grid-cols-1 ${isEdit ? '' : 'sm:grid-cols-2'} gap-4`}>
             <div>
               <label className="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1.5">Username *</label>
               <input
@@ -182,24 +186,27 @@ function StudentFormModal({ isOpen, onClose, editStudent = null }) {
                 className="w-full px-3 py-2 text-sm font-mono bg-white dark:bg-slate-800 rounded-xl border border-indigo-200 dark:border-indigo-700 focus:outline-none focus:ring-2 focus:ring-indigo-500 text-slate-900 dark:text-white"
               />
             </div>
-            <div>
-              <label className="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1.5">Password *</label>
-              <div className="relative">
-                <input
-                  type={showPass ? 'text' : 'password'}
-                  name="password"
-                  value={form.password || ''}
-                  onChange={handleChange}
-                  placeholder="Set password"
-                  required
-                  className="w-full pl-3 pr-10 py-2 text-sm bg-white dark:bg-slate-800 rounded-xl border border-indigo-200 dark:border-indigo-700 focus:outline-none focus:ring-2 focus:ring-indigo-500 text-slate-900 dark:text-white"
-                />
-                <button type="button" onClick={() => setShowPass(p => !p)}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200">
-                  {showPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                </button>
+            {!isEdit && (
+              <div>
+                <label className="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1.5">Initial Password *</label>
+                <div className="relative">
+                  <input
+                    type={showPass ? 'text' : 'password'}
+                    name="password"
+                    value={form.password || ''}
+                    onChange={handleChange}
+                    placeholder="Minimum 6 characters"
+                    required
+                    minLength={6}
+                    className="w-full pl-3 pr-10 py-2 text-sm bg-white dark:bg-slate-800 rounded-xl border border-indigo-200 dark:border-indigo-700 focus:outline-none focus:ring-2 focus:ring-indigo-500 text-slate-900 dark:text-white"
+                  />
+                  <button type="button" onClick={() => setShowPass(p => !p)}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200">
+                    {showPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
               </div>
-            </div>
+            )}
           </div>
         </div>
 
@@ -217,18 +224,25 @@ function StudentFormModal({ isOpen, onClose, editStudent = null }) {
 
 // ─── Reset Password Modal ─────────────────────────────────────────────────────
 function ResetPasswordModal({ isOpen, onClose, student }) {
-  const { updateStudent } = useStudentDB();
+  const { resetStudentPassword } = useStudentDB();
   const { addToast } = useToast();
   const [newPass, setNewPass] = useState('');
   const [showPass, setShowPass] = useState(false);
 
-  const handleReset = (e) => {
+  const handleReset = async (e) => {
     e.preventDefault();
-    if (!newPass.trim()) return;
-    updateStudent(student.id, { password: newPass });
-    addToast(`Password reset for ${student.name}.`, 'success', 'Password Updated');
-    setNewPass('');
-    onClose();
+    if (!newPass.trim() || newPass.length < 6) {
+      addToast('Password must be at least 6 characters.', 'warning', 'Validation');
+      return;
+    }
+    try {
+      await resetStudentPassword(student.id, newPass);
+      addToast(`Password reset for ${student.name}.`, 'success', 'Password Updated');
+      setNewPass('');
+      onClose();
+    } catch (err) {
+      addToast(err.message || 'Password reset failed.', 'danger', 'Error');
+    }
   };
 
   return (

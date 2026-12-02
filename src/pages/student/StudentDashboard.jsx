@@ -255,7 +255,7 @@ export function StudentDashboard() {
               const camName = v.camera_name || v.cameraName || 'Saveetha Lift 1 CCTV Node';
               const reason = v.reason || 'Outside Queue Standing Area';
               const penaltyPts = v.penalty_points || v.penaltyPoints || 15;
-              const dateStr = v.timestamp ? new Date(v.timestamp).toLocaleString() : 'Just now';
+              const dateStr = (v.occurred_at || v.timestamp) ? new Date(v.occurred_at || v.timestamp).toLocaleString() : 'Just now';
 
               return (
                 <div key={v.id || Math.random()} className="relative group">

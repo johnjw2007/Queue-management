@@ -1,0 +1,28 @@
+services:
+  - type: web
+    name: queuesense-backend
+    runtime: node
+    plan: free
+    rootDir: backend
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /api/health
+    autoDeploy: true
+    branch: Pro-2
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: "10000"
+      - key: ALLOWED_ORIGINS
+        value: https://queuesense-ai-ten.vercel.app
+      - key: SUPABASE_URL
+        value: https://lkotkpgwgzmodtikdhxd.supabase.co
+      - key: SUPABASE_ANON_KEY
+        value: sb_publishable_UJX2pQ_bXTgUjJUyTNcxeQ_D1PT0pn9
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: MONGODB_URI
+        sync: false
+      - key: MONGODB_DB_NAME
+        value: queuesense_docs
