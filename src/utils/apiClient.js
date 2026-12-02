@@ -2,6 +2,18 @@ const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:400
 const TOKEN_STORAGE_KEY = 'queuesense_session_tokens';
 const DISPLAY_TOKEN_KEY = 'queuesense_kiosk_display_token';
 
+const slowListeners = new Set();
+let activeSlowCount = 0;
+
+export function subscribeSlowBackend(listener) {
+  slowListeners.add(listener);
+  return () => slowListeners.delete(listener);
+}
+
+function notifySlow(isSlow) {
+  for (const fn of slowListeners) fn(isSlow);
+}
+
 export function getStoredTokens() {
   try {
     const raw = localStorage.getItem(TOKEN_STORAGE_KEY) || sessionStorage.getItem(TOKEN_STORAGE_KEY);
@@ -86,11 +98,27 @@ export async function apiRequest(path, options = {}) {
     headers['X-Display-Token'] = displayToken;
   }
 
-  const doFetch = (hdrs) =>
-    fetch(`${API_BASE_URL}${path}`, {
-      ...options,
-      headers: hdrs,
-    });
+  const doFetch = async (hdrs) => {
+    let markedSlow = false;
+    const timer = setTimeout(() => {
+      markedSlow = true;
+      activeSlowCount += 1;
+      notifySlow(true);
+    }, 3000);
+
+    try {
+      return await fetch(`${API_BASE_URL}${path}`, {
+        ...options,
+        headers: hdrs,
+      });
+    } finally {
+      clearTimeout(timer);
+      if (markedSlow) {
+        activeSlowCount = Math.max(0, activeSlowCount - 1);
+        if (activeSlowCount === 0) notifySlow(false);
+      }
+    }
+  };
 
   let response = await doFetch(headers);
 

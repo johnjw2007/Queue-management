@@ -4,8 +4,8 @@ import { ViolationTrendChart } from '../../components/charts/ViolationTrendChart
 import { ScoreTrendChart } from '../../components/charts/ScoreTrendChart';
 import { RewardDistChart } from '../../components/charts/RewardDistChart';
 import { DeptPerfChart } from '../../components/charts/DeptPerfChart';
-import { useStudentDB } from '../../context/StudentDBContext';
-import { BarChart3, TrendingUp, PieChart, ShieldAlert, Users, Award, ShieldCheck } from 'lucide-react';
+import { useStudentDB } from '../../hooks/useStudentDB';
+import { BarChart3, TrendingUp, PieChart, ShieldAlert, Users, ShieldCheck } from 'lucide-react';
 
 export function AnalyticsPage() {
   const { students, violations, getDepartmentStats } = useStudentDB();

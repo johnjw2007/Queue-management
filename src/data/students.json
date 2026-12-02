@@ -16,8 +16,7 @@
     "isEligibleForReward": true,
     "currentQueueStatus": "Proper Queue",
     "joinDate": "2026-08-28",
-    "username": "john",
-    "password": "student123"
+    "username": "john"
   },
   {
     "id": "STU1787908035288",
@@ -36,8 +35,7 @@
     "isEligibleForReward": true,
     "currentQueueStatus": "Proper Queue",
     "joinDate": "2026-08-28",
-    "username": "sandhiya",
-    "password": "student123"
+    "username": "sandhiya"
   },
   {
     "id": "STU1787908035289",
@@ -56,8 +54,7 @@
     "isEligibleForReward": true,
     "currentQueueStatus": "Proper Queue",
     "joinDate": "2026-08-28",
-    "username": "sellakumar",
-    "password": "student123"
+    "username": "sellakumar"
   },
   {
     "id": "STU1787908035290",
@@ -76,7 +73,6 @@
     "isEligibleForReward": true,
     "currentQueueStatus": "Proper Queue",
     "joinDate": "2026-08-28",
-    "username": "murshid",
-    "password": "student123"
+    "username": "murshid"
   }
 ]

@@ -3,7 +3,7 @@ import { Outlet, Navigate } from 'react-router-dom';
 import { Navbar } from '../components/layout/Navbar';
 import { Sidebar } from '../components/layout/Sidebar';
 import { ForcePasswordModal } from '../components/common/ForcePasswordModal';
-import { useAuth } from '../context/AuthContext';
+import { useAuth } from '../hooks/useAuth';
 
 export function AdminLayout() {
   const [sidebarOpen, setSidebarOpen] = useState(false);

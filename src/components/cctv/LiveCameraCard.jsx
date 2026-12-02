@@ -5,23 +5,19 @@ import {
   Camera,
   Activity,
   Users,
-  ShieldAlert,
-  Layers,
   Brain,
   AlertCircle,
   CheckCircle2,
   Settings as SettingsIcon,
   X,
   SlidersHorizontal,
-  Clock,
   Square,
-  Maximize2,
-  Tv,
 } from 'lucide-react';
 import { StatusChip } from '../common/StatusChip';
 import { Button } from '../common/Button';
-import { useStudentDB } from '../../context/StudentDBContext';
-import { useToast } from '../../context/ToastContext';
+import { useStudentDB } from '../../hooks/useStudentDB';
+import { useToast } from '../../hooks/useToast';
+import { apiRequest } from '../../utils/apiClient';
 import {
   loadFaceModels,
   computeDescriptorFromSrc,
@@ -34,22 +30,27 @@ import {
 } from '../../utils/webrtcStream';
 
 export function LiveCameraCard({ camera, onTriggerViolation, isDisplayMode = false }) {
-  const { students, updateStudent, saveFaceDescriptor, recordViolation, getCameraZoneConfig, updateZoneConfig } = useStudentDB();
+  const { students, saveFaceDescriptor, recordViolation, getCameraZoneConfig, updateZoneConfig } = useStudentDB();
   const { addToast, triggerSmsWarning } = useToast();
 
   // ─── State ────────────────────────────────────────────────────────────────
   const [useWebcam, setUseWebcam] = useState(false);
   const [isReceivingStream, setIsReceivingStream] = useState(false);
   const [viewerCount, setViewerCount] = useState(0);
-  const [showBoxes, setShowBoxes] = useState(true);
   const [showQueueZone, setShowQueueZone] = useState(true);
   const [activeCamStatus, setActiveCamStatus] = useState(camera?.queueStatus || 'Proper Queue');
   const [webcamError, setWebcamError] = useState(null);
   const [faceModelsReady, setFaceModelsReady] = useState(false);
   const [faceDetectionActive, setFaceDetectionActive] = useState(false);
-  const [detectedFaces, setDetectedFaces] = useState([]);  
+  const [detectedFaces, setDetectedFaces] = useState([]);
   const [encodingProgress, setEncodingProgress] = useState(null);
   const [showSettings, setShowSettings] = useState(false);
+
+  const isReceivingStreamRef = useRef(false);
+  const lastTelemetrySentRef = useRef(0);
+  useEffect(() => {
+    isReceivingStreamRef.current = isReceivingStream;
+  }, [isReceivingStream]);
 
   // Settings from camera-specific zoneConfig in Context
   const camZoneConfig = getCameraZoneConfig(camera?.id || 'CAM-01');
@@ -103,7 +104,7 @@ export function LiveCameraCard({ camera, onTriggerViolation, isDisplayMode = fal
       }
       setEncodingProgress(null);
     })();
-  }, [faceModelsReady, students.length]);
+  }, [faceModelsReady, students, saveFaceDescriptor]);
 
   // ─── Webcam Stream & WebRTC Broadcaster Handler ───────────────────────────
   useEffect(() => {
@@ -141,7 +142,7 @@ export function LiveCameraCard({ camera, onTriggerViolation, isDisplayMode = fal
         broadcasterRef.current = null;
         setViewerCount(0);
       }
-      if (videoRef.current?.srcObject && !isReceivingStream) {
+      if (videoRef.current?.srcObject && !isReceivingStreamRef.current) {
         videoRef.current.srcObject.getTracks().forEach(t => t.stop());
         videoRef.current.srcObject = null;
       }
@@ -360,15 +361,46 @@ export function LiveCameraCard({ camera, onTriggerViolation, isDisplayMode = fal
       });
 
       setDetectedFaces(faces);
-      if (anyViolation !== (activeCamStatus === 'Cut-In Detected')) {
-        setActiveCamStatus(anyViolation ? 'Cut-In Detected' : 'Proper Queue');
+      const nextStatus = anyViolation ? 'Cut-In Detected' : 'Proper Queue';
+      setActiveCamStatus(nextStatus);
+
+      if (now - lastTelemetrySentRef.current > 30000) {
+        lastTelemetrySentRef.current = now;
+        apiRequest('/api/telemetry', {
+          method: 'POST',
+          body: JSON.stringify({
+            cameraId: camera?.id || 'CAM-01',
+            queueStatus: nextStatus,
+            peopleCount: faces.length,
+            faces: faces.slice(0, 20).map((f) => ({
+              studentId: f.studentId,
+              isUnknown: f.isUnknown,
+              isOutsideZone: f.isOutsideZone,
+            })),
+          }),
+        }).catch(() => {});
       }
 
       faceLoopRef.current = setTimeout(loop, 100);
     };
 
     loop();
-  }, [faceModelsReady, students, zoneX, zoneY, zoneWidth, zoneHeight, penaltyPoints, penaltyTime, isDisplayMode]);
+  }, [
+    faceModelsReady,
+    students,
+    zoneX,
+    zoneY,
+    zoneWidth,
+    zoneHeight,
+    penaltyPoints,
+    penaltyTime,
+    camera?.id,
+    camera?.name,
+    camera?.location,
+    recordViolation,
+    triggerSmsWarning,
+    onTriggerViolation,
+  ]);
 
   const stopFaceDetectionLoop = () => {
     if (faceLoopRef.current) clearTimeout(faceLoopRef.current);
@@ -569,7 +601,12 @@ export function LiveCameraCard({ camera, onTriggerViolation, isDisplayMode = fal
         </div>
       )}
 
-      {/* Encoding / Status Banner */}
+      {/* Encoding / Error Banner */}
+      {webcamError && (
+        <div className="mx-5 mt-3 px-4 py-2 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 text-xs font-semibold text-red-700 dark:text-red-300 flex items-center gap-2">
+          <AlertCircle className="w-4 h-4" /> {webcamError}
+        </div>
+      )}
       {encodingProgress && (
         <div className="mx-5 mt-3 px-4 py-2 rounded-xl bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 text-xs font-semibold text-indigo-700 dark:text-indigo-300 flex items-center gap-2">
           <Brain className="w-4 h-4 animate-spin" /> {encodingProgress}

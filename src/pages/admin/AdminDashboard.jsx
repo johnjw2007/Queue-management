@@ -13,11 +13,9 @@ import {
   Trophy,
   Database,
   Tv,
-  CloudCheck,
-  CloudOff,
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
-import { useStudentDB } from '../../context/StudentDBContext';
+import { useStudentDB } from '../../hooks/useStudentDB';
 
 export function AdminDashboard() {
   const { students, violations, cameras, getDepartmentStats, cloudConnected } = useStudentDB();

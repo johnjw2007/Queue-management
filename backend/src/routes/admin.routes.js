@@ -82,6 +82,29 @@ const distributeRewardsSchema = z.object({
   cycleMonth: z.string().trim().regex(/^[0-9]{4}-[0-9]{2}$/, 'Cycle month must be YYYY-MM').optional(),
 });
 
+const departmentSchema = z.object({
+  name: z.string().trim().min(2).max(150),
+  code: z.string().trim().min(1).max(20).toUpperCase(),
+});
+
+const perkCreateSchema = z.object({
+  id: z.string().trim().regex(/^[A-Za-z0-9_-]{2,30}$/).optional(),
+  title: z.string().trim().min(2).max(150),
+  category: z.string().trim().min(2).max(60),
+  description: z.string().trim().min(2).max(500),
+  pointsCost: z.coerce.number().int().min(1).max(1000),
+  icon: z.string().trim().max(40).default('Gift'),
+  isActive: z.boolean().default(true),
+});
+
+const perkUpdateSchema = perkCreateSchema.omit({ id: true }).partial();
+
+const broadcastSchema = z.object({
+  type: z.enum(['reward', 'alert', 'penalty', 'info']).default('info'),
+  title: z.string().trim().min(2).max(150),
+  message: z.string().trim().min(2).max(1000),
+});
+
 export function createAdminRoutes({
   supabaseAdmin = defaultSupabaseAdmin,
   requireAuth = defaultRequireAuth,
@@ -608,6 +631,143 @@ export function createAdminRoutes({
         actorId: req.user.id,
       });
       return res.status(201).json({ cycle });
+    } catch (err) {
+      return next(err);
+    }
+  });
+
+  // ─── Departments, Perks & Broadcast Notifications ──────────────────────────
+  router.post('/departments', async (req, res, next) => {
+    try {
+      const parsed = departmentSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid department' });
+      }
+      const id = `DEPT_${parsed.data.code.replace(/[^A-Z0-9]/g, '_').slice(0, 20)}`;
+      const { data, error } = await supabaseAdmin
+        .from('departments')
+        .insert({ id, name: parsed.data.name, code: parsed.data.code })
+        .select()
+        .single();
+      if (error) return res.status(409).json({ error: error.message });
+      return res.status(201).json({ department: data });
+    } catch (err) {
+      return next(err);
+    }
+  });
+
+  router.delete('/departments/:id', async (req, res, next) => {
+    try {
+      const { count } = await supabaseAdmin
+        .from('students')
+        .select('id', { count: 'exact', head: true })
+        .eq('department_id', req.params.id);
+      if ((count || 0) > 0) {
+        return res.status(409).json({ error: 'Cannot delete a department with enrolled students' });
+      }
+      const { error } = await supabaseAdmin.from('departments').delete().eq('id', req.params.id);
+      if (error) return res.status(400).json({ error: error.message });
+      return res.json({ ok: true });
+    } catch (err) {
+      return next(err);
+    }
+  });
+
+  router.post('/perks', async (req, res, next) => {
+    try {
+      const parsed = perkCreateSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid perk payload' });
+      }
+      const d = parsed.data;
+      const id = d.id || `PRK-${Date.now().toString().slice(-6)}`;
+      const { data, error } = await supabaseAdmin
+        .from('perks')
+        .insert({
+          id,
+          title: d.title,
+          category: d.category,
+          description: d.description,
+          points_cost: d.pointsCost,
+          icon: d.icon,
+          is_active: d.isActive,
+        })
+        .select()
+        .single();
+      if (error) return res.status(409).json({ error: error.message });
+      return res.status(201).json({ perk: data });
+    } catch (err) {
+      return next(err);
+    }
+  });
+
+  router.patch('/perks/:id', async (req, res, next) => {
+    try {
+      const parsed = perkUpdateSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid perk update' });
+      }
+      const d = parsed.data;
+      const updates = {};
+      if (d.title !== undefined) updates.title = d.title;
+      if (d.category !== undefined) updates.category = d.category;
+      if (d.description !== undefined) updates.description = d.description;
+      if (d.pointsCost !== undefined) updates.points_cost = d.pointsCost;
+      if (d.icon !== undefined) updates.icon = d.icon;
+      if (d.isActive !== undefined) updates.is_active = d.isActive;
+
+      const { data, error } = await supabaseAdmin
+        .from('perks')
+        .update(updates)
+        .eq('id', req.params.id)
+        .select()
+        .maybeSingle();
+      if (error) return res.status(400).json({ error: error.message });
+      if (!data) return res.status(404).json({ error: 'Perk not found' });
+      return res.json({ perk: data });
+    } catch (err) {
+      return next(err);
+    }
+  });
+
+  router.delete('/perks/:id', async (req, res, next) => {
+    try {
+      const { error } = await supabaseAdmin.from('perks').delete().eq('id', req.params.id);
+      if (error) return res.status(409).json({ error: error.message });
+      return res.json({ ok: true });
+    } catch (err) {
+      return next(err);
+    }
+  });
+
+  router.post('/notifications/broadcast', async (req, res, next) => {
+    try {
+      const parsed = broadcastSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid notification payload' });
+      }
+      const { data, error } = await supabaseAdmin
+        .from('notifications')
+        .insert({
+          student_id: null,
+          type: parsed.data.type,
+          title: parsed.data.title,
+          message: parsed.data.message,
+          metadata: { broadcast_by: req.user.id },
+        })
+        .select()
+        .single();
+      if (error) return res.status(400).json({ error: error.message });
+
+      await routerService.registerStorageLocation({
+        entityType: 'notification',
+        entityId: data.id,
+        primaryStore: 'supabase',
+        supabaseTable: 'notifications',
+        payload: data,
+      });
+
+      return res.status(201).json({ notification: data });
     } catch (err) {
       return next(err);
     }

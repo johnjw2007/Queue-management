@@ -2,7 +2,7 @@ import React from 'react';
 import { Outlet, Navigate } from 'react-router-dom';
 import { Navbar } from '../components/layout/Navbar';
 import { ForcePasswordModal } from '../components/common/ForcePasswordModal';
-import { useAuth } from '../context/AuthContext';
+import { useAuth } from '../hooks/useAuth';
 
 export function StudentLayout() {
   const { user, authLoading } = useAuth();

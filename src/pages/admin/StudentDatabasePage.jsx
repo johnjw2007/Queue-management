@@ -1,14 +1,26 @@
 import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { useStudentDB } from '../../context/StudentDBContext';
-import { useToast } from '../../context/ToastContext';
+import { useStudentDB } from '../../hooks/useStudentDB';
+import { useToast } from '../../hooks/useToast';
 import { Modal } from '../../components/common/Modal';
 import { Button } from '../../components/common/Button';
-import { Badge } from '../../components/common/Badge';
 import {
   UserPlus, Search, Edit3, Trash2, Key, Camera,
   UploadCloud, X, Eye, EyeOff, Users, ShieldCheck, RefreshCw
 } from 'lucide-react';
+
+const BLANK_STUDENT_FORM = {
+  name: '',
+  registerNumber: '',
+  department: '',
+  email: '',
+  phone: '',
+  username: '',
+  password: '',
+  queueScore: 80,
+  monthlyRewardPoints: 0,
+  facePhoto: null,
+};
 
 // ─── Student Form Modal (Add / Edit) ─────────────────────────────────────────
 function StudentFormModal({ isOpen, onClose, editStudent = null }) {
@@ -16,21 +28,17 @@ function StudentFormModal({ isOpen, onClose, editStudent = null }) {
   const { addToast } = useToast();
   const isEdit = !!editStudent;
 
-  const blank = {
-    name: '', registerNumber: '', department: '', email: '', phone: '',
-    username: '', password: '', queueScore: 80, monthlyRewardPoints: 0, facePhoto: null,
-  };
-  const [form, setForm] = useState(blank);
+  const [form, setForm] = useState(BLANK_STUDENT_FORM);
   const [showPass, setShowPass] = useState(false);
   const [photoPreview, setPhotoPreview] = useState(null);
 
   useEffect(() => {
     if (isOpen) {
-      if (isEdit) {
+      if (editStudent) {
         setForm({ ...editStudent, password: editStudent.password || '' });
         setPhotoPreview(editStudent.facePhoto || editStudent.avatar || null);
       } else {
-        setForm(blank);
+        setForm(BLANK_STUDENT_FORM);
         setPhotoPreview(null);
       }
     }

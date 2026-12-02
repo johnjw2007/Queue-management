@@ -1,19 +1,15 @@
-import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
+import { ToastContext } from './contexts';
 import {
   AlertTriangle,
   CheckCircle,
   Info,
   X,
-  MessageSquare,
   Phone,
-  ShieldAlert,
   Smartphone,
-  BellRing,
 } from 'lucide-react';
 
-const ToastContext = createContext();
-const STORAGE_KEY_AUTH = 'queuesense_auth';
 const BROADCAST_KEY_SMS = 'queuesense_sms_broadcast';
 
 export function ToastProvider({ children }) {
@@ -316,12 +312,4 @@ export function ToastProvider({ children }) {
       </div>
     </ToastContext.Provider>
   );
-}
-
-export function useToast() {
-  const context = useContext(ToastContext);
-  if (!context) {
-    throw new Error('useToast must be used within a ToastProvider');
-  }
-  return context;
 }

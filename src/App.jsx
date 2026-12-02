@@ -5,19 +5,20 @@ import { AuthProvider } from './context/AuthContext';
 import { ToastProvider } from './context/ToastContext';
 import { StudentDBProvider } from './context/StudentDBContext';
 import { AppRoutes } from './routes/AppRoutes';
+import { ColdStartBanner } from './components/common/ColdStartBanner';
 
 export default function App() {
   return (
     <BrowserRouter>
       <ThemeProvider>
-        {/* StudentDBProvider makes the live student database available app-wide */}
-        <StudentDBProvider>
-          <AuthProvider>
+        <AuthProvider>
+          <StudentDBProvider>
             <ToastProvider>
               <AppRoutes />
+              <ColdStartBanner />
             </ToastProvider>
-          </AuthProvider>
-        </StudentDBProvider>
+          </StudentDBProvider>
+        </AuthProvider>
       </ThemeProvider>
     </BrowserRouter>
   );

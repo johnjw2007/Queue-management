@@ -1,8 +1,8 @@
 import React, { useState } from 'react';
 import { LiveCameraCard } from '../../components/cctv/LiveCameraCard';
-import { useToast } from '../../context/ToastContext';
-import { useStudentDB } from '../../context/StudentDBContext';
-import { Video, ShieldAlert, CheckCircle, RefreshCw, Layers, Tv, Maximize } from 'lucide-react';
+import { useToast } from '../../hooks/useToast';
+import { useStudentDB } from '../../hooks/useStudentDB';
+import { RefreshCw, Tv } from 'lucide-react';
 import { Button } from '../../components/common/Button';
 
 export function LiveMonitoringPage() {
@@ -11,7 +11,7 @@ export function LiveMonitoringPage() {
   const [filter, setFilter] = useState('all');
   const [refreshing, setRefreshing] = useState(false);
 
-  const handleTriggerViolation = (camName) => {
+  const handleTriggerViolation = (_camName) => {
     // Silence admin toasts - alerts are sent directly to the student portal
   };
 

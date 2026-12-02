@@ -1,10 +1,9 @@
 import React from 'react';
 import { motion } from 'framer-motion';
-import { useAuth } from '../../context/AuthContext';
-import { useToast } from '../../context/ToastContext';
-import { useStudentDB } from '../../context/StudentDBContext';
+import { useAuth } from '../../hooks/useAuth';
+import { useToast } from '../../hooks/useToast';
+import { useStudentDB } from '../../hooks/useStudentDB';
 import { Card } from '../../components/common/Card';
-import { Badge } from '../../components/common/Badge';
 import { StatusChip } from '../../components/common/StatusChip';
 import { ProgressBar } from '../../components/common/ProgressBar';
 import { Button } from '../../components/common/Button';
@@ -18,8 +17,6 @@ import {
   Bell,
   ChevronRight,
   MapPin,
-  Sparkles,
-  ShieldAlert,
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 

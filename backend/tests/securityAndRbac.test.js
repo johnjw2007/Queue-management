@@ -147,11 +147,15 @@ describe('API Security, CORS, RBAC, and Kiosk Display Token Isolation', () => {
   it('rejects unauthenticated requests across all protected routes with 401', async () => {
     const routes = [
       ['GET', '/api/auth/me'],
+      ['POST', '/api/auth/logout'],
       ['GET', '/api/admin/overview'],
       ['GET', '/api/admin/db-health'],
       ['GET', '/api/admin/backup/export'],
       ['GET', '/api/admin/display-tokens'],
       ['POST', '/api/admin/rewards/distribute'],
+      ['POST', '/api/admin/departments'],
+      ['POST', '/api/admin/perks'],
+      ['POST', '/api/admin/notifications/broadcast'],
       ['GET', '/api/student/dashboard'],
       ['POST', '/api/student/appeals'],
       ['GET', '/api/display/feed-config'],
@@ -177,6 +181,12 @@ describe('API Security, CORS, RBAC, and Kiosk Display Token Isolation', () => {
       ['POST', '/api/admin/display-tokens'],
       ['POST', '/api/admin/rewards/distribute'],
       ['GET', '/api/admin/appeals'],
+      ['POST', '/api/admin/departments'],
+      ['DELETE', '/api/admin/departments/DEPT_CS'],
+      ['POST', '/api/admin/perks'],
+      ['PATCH', '/api/admin/perks/PRK-001'],
+      ['DELETE', '/api/admin/perks/PRK-001'],
+      ['POST', '/api/admin/notifications/broadcast'],
       ['POST', '/api/violations'],
     ];
 

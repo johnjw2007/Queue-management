@@ -1,9 +1,8 @@
-import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { supabase, isCloudConfigured } from '../utils/supabaseClient';
 import { apiRequest } from '../utils/apiClient';
-import { useAuth } from './AuthContext';
-
-const StudentDBContext = createContext();
+import { useAuth } from '../hooks/useAuth';
+import { StudentDBContext } from './contexts';
 
 const DEFAULT_ZONE_CONFIG = {
   zoneX: 15,
@@ -477,10 +476,4 @@ export function StudentDBProvider({ children }) {
       {children}
     </StudentDBContext.Provider>
   );
-}
-
-export function useStudentDB() {
-  const ctx = useContext(StudentDBContext);
-  if (!ctx) throw new Error('useStudentDB must be used within StudentDBProvider');
-  return ctx;
 }

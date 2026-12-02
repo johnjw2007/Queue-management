@@ -230,6 +230,11 @@ export function createAuthRoutes({
     }
   });
 
+  router.post('/logout', requireAuth, async (req, res) => {
+    await supabaseAdmin.auth.admin.signOut(req.accessToken).catch(() => {});
+    return res.json({ ok: true });
+  });
+
   return router;
 }
 

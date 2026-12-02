@@ -1,8 +1,7 @@
-import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { supabase } from '../utils/supabaseClient';
 import { apiRequest, getStoredTokens, setStoredTokens } from '../utils/apiClient';
-
-const AuthContext = createContext();
+import { AuthContext } from './contexts';
 
 function mapUserState(profile, student = null) {
   if (!profile) return null;
@@ -98,6 +97,10 @@ export function AuthProvider({ children }) {
   };
 
   const logout = async () => {
+    const tokens = getStoredTokens();
+    if (tokens?.accessToken) {
+      await apiRequest('/api/auth/logout', { method: 'POST' }).catch(() => {});
+    }
     setStoredTokens(null);
     setUser(null);
     await supabase.auth.signOut().catch(() => {});
@@ -165,12 +168,4 @@ export function AuthProvider({ children }) {
       {children}
     </AuthContext.Provider>
   );
-}
-
-export function useAuth() {
-  const context = useContext(AuthContext);
-  if (!context) {
-    throw new Error('useAuth must be used within an AuthProvider');
-  }
-  return context;
 }

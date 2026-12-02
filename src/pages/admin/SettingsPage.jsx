@@ -2,9 +2,9 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { Card } from '../../components/common/Card';
 import { Button } from '../../components/common/Button';
 import { Modal } from '../../components/common/Modal';
-import { useAuth } from '../../context/AuthContext';
-import { useStudentDB } from '../../context/StudentDBContext';
-import { useToast } from '../../context/ToastContext';
+import { useAuth } from '../../hooks/useAuth';
+import { useStudentDB } from '../../hooks/useStudentDB';
+import { useToast } from '../../hooks/useToast';
 import { apiRequest } from '../../utils/apiClient';
 import {
   Award,

@@ -1,5 +1,5 @@
 // QueueSense AI Service Worker for Mobile Push & System Notifications
-self.addEventListener('install', (event) => {
+self.addEventListener('install', () => {
   self.skipWaiting();
 });
 

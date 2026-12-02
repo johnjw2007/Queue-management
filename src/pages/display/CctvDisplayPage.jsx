@@ -1,7 +1,7 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { useParams } from 'react-router-dom';
-import { useStudentDB } from '../../context/StudentDBContext';
-import { useAuth } from '../../context/AuthContext';
+import { useStudentDB } from '../../hooks/useStudentDB';
+import { useAuth } from '../../hooks/useAuth';
 import { apiRequest, getStoredDisplayToken } from '../../utils/apiClient';
 import {
   loadFaceModels,
@@ -109,7 +109,6 @@ export function CctvDisplayPage() {
     zoneY = 40,
     zoneWidth = 70,
     zoneHeight = 55,
-    penaltyPoints = 15,
     penaltyTime = 5,
   } = camZoneConfig || {};
 
@@ -121,9 +120,15 @@ export function CctvDisplayPage() {
   const violationTimersRef = useRef({});
   const penalizedRecentlyRef = useRef({});
 
-  // Active Camera
-  const onlineCameras = (cameras || []).filter((c) => c.isOnline);
-  const activeCamera = onlineCameras.find((c) => c.id === cameraId) || onlineCameras[0] || (cameras && cameras[0]) || { id: 'CAM-01', name: 'Camera 01' };
+  const activeCamera = useMemo(() => {
+    const onlineCameras = (cameras || []).filter((c) => c.isOnline);
+    return (
+      onlineCameras.find((c) => c.id === cameraId) ||
+      onlineCameras[0] ||
+      (cameras && cameras[0]) || { id: 'CAM-01', name: 'Camera 01' }
+    );
+  }, [cameras, cameraId]);
+  const lastTelemetryRef = useRef(0);
   const isViolation = activeCamStatus.includes('Cut-In') || activeCamStatus.includes('Violation');
   const recentViolation = violations[0] || null;
 
@@ -376,13 +381,44 @@ export function CctvDisplayPage() {
       });
 
       setDetectedFaces(faces);
-      setActiveCamStatus(anyViolation ? 'Cut-In Detected' : 'Proper Queue');
+      const nextStatus = anyViolation ? 'Cut-In Detected' : 'Proper Queue';
+      setActiveCamStatus(nextStatus);
+
+      if (now - lastTelemetryRef.current > 30000) {
+        lastTelemetryRef.current = now;
+        apiRequest('/api/display/telemetry', {
+          method: 'POST',
+          useDisplayToken: isKioskMode,
+          body: JSON.stringify({
+            cameraId: activeCamera.id,
+            queueStatus: nextStatus,
+            peopleCount: faces.length,
+            faces: faces.slice(0, 20).map((f) => ({
+              studentId: f.studentId,
+              isUnknown: f.isUnknown,
+              isOutsideZone: f.isOutsideZone,
+            })),
+          }),
+        }).catch(() => {});
+      }
 
       faceLoopRef.current = setTimeout(loop, 100);
     };
 
     loop();
-  }, [faceModelsReady, students, zoneX, zoneY, zoneWidth, zoneHeight, penaltyPoints, penaltyTime, activeCamera, syncCanvasDimensions]);
+  }, [
+    faceModelsReady,
+    students,
+    zoneX,
+    zoneY,
+    zoneWidth,
+    zoneHeight,
+    penaltyTime,
+    activeCamera.id,
+    isKioskMode,
+    recordViolation,
+    syncCanvasDimensions,
+  ]);
 
   useEffect(() => {
     if (faceModelsReady) {

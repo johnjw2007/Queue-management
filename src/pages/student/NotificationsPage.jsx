@@ -1,8 +1,8 @@
 import React, { useState } from 'react';
 import { Card } from '../../components/common/Card';
 import { Button } from '../../components/common/Button';
-import { useStudentDB } from '../../context/StudentDBContext';
-import { useToast } from '../../context/ToastContext';
+import { useStudentDB } from '../../hooks/useStudentDB';
+import { useToast } from '../../hooks/useToast';
 import { Bell, Award, AlertTriangle, CheckCheck } from 'lucide-react';
 
 export function NotificationsPage() {

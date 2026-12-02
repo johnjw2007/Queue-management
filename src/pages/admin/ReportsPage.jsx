@@ -2,8 +2,8 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { Card } from '../../components/common/Card';
 import { Button } from '../../components/common/Button';
 import { Modal } from '../../components/common/Modal';
-import { useToast } from '../../context/ToastContext';
-import { useStudentDB } from '../../context/StudentDBContext';
+import { useToast } from '../../hooks/useToast';
+import { useStudentDB } from '../../hooks/useStudentDB';
 import { apiRequest } from '../../utils/apiClient';
 import reportsData from '../../data/reports.json';
 import {

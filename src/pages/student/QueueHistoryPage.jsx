@@ -4,9 +4,9 @@ import { StatusChip } from '../../components/common/StatusChip';
 import { Button } from '../../components/common/Button';
 import { Modal } from '../../components/common/Modal';
 import { Search, Filter, Calendar, MapPin, ShieldCheck, MessageSquarePlus } from 'lucide-react';
-import { useStudentDB } from '../../context/StudentDBContext';
-import { useAuth } from '../../context/AuthContext';
-import { useToast } from '../../context/ToastContext';
+import { useStudentDB } from '../../hooks/useStudentDB';
+import { useAuth } from '../../hooks/useAuth';
+import { useToast } from '../../hooks/useToast';
 
 export function QueueHistoryPage() {
   const { user } = useAuth();
