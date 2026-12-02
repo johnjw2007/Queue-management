@@ -1,240 +1,167 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
-import { supabase, isCloudConfigured } from '../utils/supabaseClient';
+import { supabase } from '../utils/supabaseClient';
+import { apiRequest, getStoredTokens, setStoredTokens } from '../utils/apiClient';
 
 const AuthContext = createContext();
 
-const STORAGE_KEY_AUTH = 'queuesense_auth';
-const STORAGE_KEY_ADMINS = 'queuesense_admins_roster';
-
-const DEFAULT_ADMINS = [
-  {
-    id: '212224040141',
-    password: 'john24',
-    name: 'Chief Surveillance Admin',
-    email: 'admin.surveillance@saveetha.ac.in',
-    department: 'Deanery of Discipline & Campus Surveillance',
-    institution: 'Saveetha Engineering College',
-    role: 'admin',
-    avatar: 'https://images.unsplash.com/photo-1472099645785-5658abf4ff4e?auto=format&fit=crop&q=80&w=300'
+function mapUserState(profile, student = null) {
+  if (!profile) return null;
+  if (profile.role === 'student' && student) {
+    return {
+      id: profile.id,
+      role: 'student',
+      name: student.name || profile.full_name,
+      email: student.email || profile.email,
+      avatar: student.avatar_url || profile.avatar_url,
+      registerNumber: student.register_number,
+      username: student.username,
+      departmentId: student.department_id,
+      department: student.departments?.name || profile.department || student.department_id,
+      phone: student.phone,
+      queueScore: Number(student.queue_score ?? 80),
+      monthlyRewardPoints: Number(student.monthly_reward_points ?? 0),
+      maxMonthlyReward: Number(student.max_monthly_reward ?? 50),
+      weeklyDeduction: Number(student.weekly_deduction ?? 0),
+      isEligibleForReward: Boolean(student.is_eligible_for_reward ?? Number(student.queue_score ?? 80) >= 90),
+      currentQueueStatus: student.current_queue_status || 'Proper Queue',
+      joinDate: student.join_date,
+      mustChangePassword: Boolean(profile.must_change_password),
+      institution: profile.institution || 'Saveetha Engineering College',
+    };
   }
-];
+
+  return {
+    id: profile.id,
+    loginId: profile.login_id,
+    role: profile.role,
+    name: profile.full_name,
+    email: profile.email,
+    avatar: profile.avatar_url,
+    department: profile.department || 'Campus Security & Discipline',
+    institution: profile.institution || 'Saveetha Engineering College',
+    mustChangePassword: Boolean(profile.must_change_password),
+  };
+}
 
 export function AuthProvider({ children }) {
-  // Load admins strictly from Supabase Cloud
-  const [adminsList, setAdminsList] = useState(DEFAULT_ADMINS);
+  const [user, setUser] = useState(null);
+  const [authLoading, setAuthLoading] = useState(true);
 
-  // Load session from localStorage if present
-  const [user, setUser] = useState(() => {
-    try {
-      const savedUser = localStorage.getItem(STORAGE_KEY_AUTH);
-      if (!savedUser) return null;
-      return JSON.parse(savedUser);
-    } catch {
-      return null;
+  const restoreSession = useCallback(async () => {
+    const tokens = getStoredTokens();
+    if (!tokens?.accessToken) {
+      setUser(null);
+      setAuthLoading(false);
+      return;
     }
-  });
 
-  // Sync admins from Supabase Cloud if available
-  const fetchCloudAdmins = useCallback(async () => {
-    if (!isCloudConfigured || !supabase) return;
     try {
-      const { data, error } = await supabase.from('admins').select('*');
-      if (!error && data && data.length > 0) {
-        setAdminsList(data);
-        localStorage.setItem(STORAGE_KEY_ADMINS, JSON.stringify(data));
+      if (tokens.refreshToken) {
+        await supabase.auth.setSession({
+          access_token: tokens.accessToken,
+          refresh_token: tokens.refreshToken,
+        }).catch(() => {});
       }
-    } catch (e) {
-      console.warn('Could not fetch cloud admins, using cached:', e);
+      const data = await apiRequest('/api/auth/me');
+      setUser(mapUserState(data.profile, data.student));
+    } catch {
+      setStoredTokens(null);
+      await supabase.auth.signOut().catch(() => {});
+      setUser(null);
+    } finally {
+      setAuthLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    fetchCloudAdmins();
-  }, [fetchCloudAdmins]);
+    restoreSession();
+  }, [restoreSession]);
 
-  // Sync admins to localStorage
-  useEffect(() => {
-    localStorage.setItem(STORAGE_KEY_ADMINS, JSON.stringify(adminsList));
-  }, [adminsList]);
-
-  // Sync user session to localStorage
-  useEffect(() => {
-    if (user) {
-      localStorage.setItem(STORAGE_KEY_AUTH, JSON.stringify(user));
-    } else {
-      localStorage.removeItem(STORAGE_KEY_AUTH);
-    }
-  }, [user]);
-
-  // Authenticate Admin against stored list / Cloud
-  const authenticateAdmin = (adminId, password) => {
-    const cleanId = (adminId || '').trim();
-    const found = adminsList.find(a => a.id === cleanId && a.password === password);
-    return found || null;
-  };
-
-  // Add a new Administrator (Saves to both Cloud & Local Cache)
-  const addAdmin = async (newAdminData) => {
-    const newAdmin = {
-      id: (newAdminData.id || '').trim(),
-      password: newAdminData.password,
-      name: newAdminData.name || 'Campus Administrator',
-      email: newAdminData.email || 'admin@saveetha.ac.in',
-      department: newAdminData.department || 'Campus Security & Discipline',
-      institution: 'Saveetha Engineering College',
-      role: 'admin',
-      avatar: newAdminData.avatar || 'https://images.unsplash.com/photo-1472099645785-5658abf4ff4e?auto=format&fit=crop&q=80&w=300'
-    };
-
-    setAdminsList(prev => {
-      const filtered = prev.filter(a => a.id !== newAdmin.id);
-      const updated = [...filtered, newAdmin];
-      localStorage.setItem(STORAGE_KEY_ADMINS, JSON.stringify(updated));
-      return updated;
+  const login = async (role, identifier, password, remember = false) => {
+    const data = await apiRequest('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ role, identifier, password }),
     });
 
-    if (isCloudConfigured && supabase) {
-      try {
-        await supabase.from('admins').upsert(newAdmin);
-      } catch (e) {
-        console.error('Failed to sync admin to cloud:', e);
-      }
+    setStoredTokens(data.session, remember);
+
+    if (data.session?.accessToken && data.session?.refreshToken) {
+      await supabase.auth.setSession({
+        access_token: data.session.accessToken,
+        refresh_token: data.session.refreshToken,
+      }).catch(() => {});
     }
 
-    return newAdmin;
+    const mapped = mapUserState(data.profile, data.student);
+    setUser(mapped);
+    return mapped;
   };
 
-  // Update current user's profile details (ID, Name, Email, Department, Avatar, Password)
-  const updateAdminProfile = async (updates) => {
-    const oldId = user?.id;
-    const newId = (updates.id || oldId || '').trim();
-
-    const updatedUser = {
-      ...user,
-      ...updates,
-      id: newId,
-      role: 'admin',
-      institution: 'Saveetha Engineering College',
-    };
-
-    setUser(updatedUser);
-    localStorage.setItem(STORAGE_KEY_AUTH, JSON.stringify(updatedUser));
-
-    // Update local admins list
-    setAdminsList(prev => {
-      let found = false;
-      const updatedList = prev.map(a => {
-        if (a.id === oldId) {
-          found = true;
-          return { ...a, ...updates, id: newId };
-        }
-        return a;
-      });
-
-      if (!found) {
-        updatedList.push(updatedUser);
-      }
-
-      localStorage.setItem(STORAGE_KEY_ADMINS, JSON.stringify(updatedList));
-      return updatedList;
-    });
-
-    // Update in Supabase Cloud
-    if (isCloudConfigured && supabase) {
-      try {
-        if (oldId && oldId !== newId) {
-          await supabase.from('admins').delete().eq('id', oldId);
-        }
-        await supabase.from('admins').upsert({
-          id: newId,
-          name: updatedUser.name,
-          email: updatedUser.email,
-          department: updatedUser.department,
-          password: updatedUser.password,
-          avatar: updatedUser.avatar,
-          role: 'admin',
-          institution: 'Saveetha Engineering College'
-        });
-      } catch (e) {
-        console.error('Failed to update admin in cloud:', e);
-      }
-    }
-  };
-
-  // Delete admin
-  const deleteAdmin = async (adminId) => {
-    if (adminId === '212224040141') return false;
-    setAdminsList(prev => {
-      const updated = prev.filter(a => a.id !== adminId);
-      localStorage.setItem(STORAGE_KEY_ADMINS, JSON.stringify(updated));
-      return updated;
-    });
-
-    if (isCloudConfigured && supabase) {
-      try {
-        await supabase.from('admins').delete().eq('id', adminId);
-      } catch (e) {
-        console.error('Failed to delete admin from cloud:', e);
-      }
-    }
-    return true;
-  };
-
-  const loginAsStudent = (studentObj, remember = false) => {
-    const userData = {
-      role: 'student',
-      ...studentObj
-    };
-    setUser(userData);
-    if (remember) {
-      localStorage.setItem(STORAGE_KEY_AUTH, JSON.stringify(userData));
-    } else {
-      localStorage.removeItem(STORAGE_KEY_AUTH);
-    }
-  };
-
-  const loginAsAdmin = (adminData, remember = false) => {
-    const payload = {
-      role: 'admin',
-      ...adminData
-    };
-    setUser(payload);
-    if (remember) {
-      localStorage.setItem(STORAGE_KEY_AUTH, JSON.stringify(payload));
-    } else {
-      localStorage.removeItem(STORAGE_KEY_AUTH);
-    }
-  };
-
-  const logout = () => {
+  const logout = async () => {
+    setStoredTokens(null);
     setUser(null);
-    localStorage.removeItem(STORAGE_KEY_AUTH);
+    await supabase.auth.signOut().catch(() => {});
+  };
+
+  const changePassword = async (newPassword) => {
+    await apiRequest('/api/auth/change-password', {
+      method: 'POST',
+      body: JSON.stringify({ newPassword }),
+    });
+    setUser((prev) => (prev ? { ...prev, mustChangePassword: false } : prev));
+  };
+
+  const updateAdminProfile = async (updates) => {
+    if (!user?.id) return null;
+    const payload = {
+      loginId: updates.loginId || updates.id,
+      name: updates.name,
+      email: updates.email,
+      department: updates.department,
+      avatarUrl: updates.avatar,
+      ...(updates.password ? { password: updates.password } : {}),
+    };
+    const data = await apiRequest(`/api/admin/admins/${user.id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+    if (data?.admin) {
+      setUser((prev) => ({
+        ...prev,
+        loginId: data.admin.login_id,
+        name: data.admin.full_name,
+        email: data.admin.email,
+        department: data.admin.department,
+        avatar: data.admin.avatar_url,
+      }));
+    }
+    return data?.admin;
   };
 
   const updateStudentPoints = (studentId, newPoints, newScore) => {
     if (user && user.id === studentId) {
-      setUser(prev => ({
+      setUser((prev) => ({
         ...prev,
         monthlyRewardPoints: newPoints ?? prev.monthlyRewardPoints,
         queueScore: newScore ?? prev.queueScore,
-        isEligibleForReward: (newScore ?? prev.queueScore) >= 90
+        isEligibleForReward: (newScore ?? prev.queueScore) >= 90,
       }));
     }
   };
 
   return (
-    <AuthContext.Provider value={{
-      user,
-      adminsList,
-      authenticateAdmin,
-      addAdmin,
-      updateAdminProfile,
-      deleteAdmin,
-      loginAsStudent,
-      loginAsAdmin,
-      logout,
-      updateStudentPoints
-    }}>
+    <AuthContext.Provider
+      value={{
+        user,
+        authLoading,
+        login,
+        logout,
+        changePassword,
+        updateAdminProfile,
+        updateStudentPoints,
+        restoreSession,
+      }}
+    >
       {children}
     </AuthContext.Provider>
   );

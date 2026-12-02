@@ -1,15 +1,19 @@
 import React, { useState } from 'react';
 import { useAuth } from '../../context/AuthContext';
+import { useStudentDB } from '../../context/StudentDBContext';
 import { useToast } from '../../context/ToastContext';
 import { Card } from '../../components/common/Card';
 import { Button } from '../../components/common/Button';
-import perksData from '../../data/perks.json';
-import { Gift, Award, CheckCircle2, Utensils, BookOpen, Car, Coffee, Lock } from 'lucide-react';
+import { Gift, Award, Utensils, BookOpen, Car, Coffee, Lock } from 'lucide-react';
 
 export function PerksStorePage() {
-  const { user, updateStudentPoints } = useAuth();
+  const { user } = useAuth();
+  const { students, perks, redemptions, redeemPerk } = useStudentDB();
   const { addToast } = useToast();
-  const [points, setPoints] = useState(user?.monthlyRewardPoints || 42);
+  const [redeemingId, setRedeemingId] = useState(null);
+
+  const currentStudent = students.find((s) => s.id === user?.id) || user;
+  const points = currentStudent?.monthlyRewardPoints ?? 0;
 
   const getPerkIcon = (iconName) => {
     switch (iconName) {
@@ -21,15 +25,25 @@ export function PerksStorePage() {
     }
   };
 
-  const handleRedeem = (perk) => {
-    if (points < perk.pointsCost) {
-      addToast(`Insufficient points! You need ${perk.pointsCost - points} more points.`, 'danger', 'Redemption Failed');
+  const handleRedeem = async (perk) => {
+    const cost = perk.points_cost ?? perk.pointsCost;
+    if (points < cost) {
+      addToast(`Insufficient points! You need ${cost - points} more points.`, 'danger', 'Redemption Failed');
       return;
     }
-    const newBal = points - perk.pointsCost;
-    setPoints(newBal);
-    updateStudentPoints(user?.id, newBal);
-    addToast(`Successfully redeemed "${perk.title}"! Voucher code sent to ${user?.email}.`, 'success', 'Perk Claimed 🎉');
+    setRedeemingId(perk.id);
+    try {
+      const res = await redeemPerk(perk.id);
+      addToast(
+        `Successfully redeemed "${perk.title}"! Voucher: ${res.redemption?.voucher_code}`,
+        'success',
+        'Perk Claimed'
+      );
+    } catch (err) {
+      addToast(err.message || 'Redemption failed.', 'danger', 'Error');
+    } finally {
+      setRedeemingId(null);
+    }
   };
 
   return (
@@ -50,9 +64,10 @@ export function PerksStorePage() {
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-        {perksData.map((perk) => {
+        {(perks || []).map((perk) => {
           const IconComp = getPerkIcon(perk.icon);
-          const canAfford = points >= perk.pointsCost;
+          const cost = perk.points_cost ?? perk.pointsCost ?? 0;
+          const canAfford = points >= cost;
 
           return (
             <Card key={perk.id} className="flex flex-col justify-between relative overflow-hidden">
@@ -62,7 +77,7 @@ export function PerksStorePage() {
                     <IconComp className="w-6 h-6" />
                   </div>
                   <span className="text-xs font-bold px-3 py-1 rounded-full bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800">
-                    {perk.pointsCost} Points
+                    {cost} Points
                   </span>
                 </div>
 
@@ -75,17 +90,17 @@ export function PerksStorePage() {
 
               <Button
                 variant={canAfford ? 'primary' : 'outline'}
-                disabled={!canAfford}
+                disabled={!canAfford || redeemingId === perk.id}
                 onClick={() => handleRedeem(perk)}
                 className="w-full"
               >
                 {canAfford ? (
                   <>
-                    <Gift className="w-4 h-4" /> Redeem Perk
+                    <Gift className="w-4 h-4" /> {redeemingId === perk.id ? 'Redeeming...' : 'Redeem Perk'}
                   </>
                 ) : (
                   <>
-                    <Lock className="w-4 h-4" /> Need {perk.pointsCost - points} More Pts
+                    <Lock className="w-4 h-4" /> Need {cost - points} More Pts
                   </>
                 )}
               </Button>
@@ -93,6 +108,25 @@ export function PerksStorePage() {
           );
         })}
       </div>
+
+      {redemptions?.length > 0 && (
+        <Card>
+          <h2 className="font-bold text-base text-slate-900 dark:text-white mb-3">Your Issued Vouchers</h2>
+          <div className="space-y-2">
+            {redemptions.map((r) => (
+              <div key={r.id} className="flex items-center justify-between p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 text-xs">
+                <div>
+                  <span className="font-mono font-bold text-blue-600 dark:text-blue-400">{r.voucher_code}</span>
+                  <span className="text-slate-500 ml-2">({r.perk_id}) • -{r.points_spent} pts</span>
+                </div>
+                <span className="px-2 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/50 text-emerald-600 font-bold uppercase text-[10px]">
+                  {r.status}
+                </span>
+              </div>
+            ))}
+          </div>
+        </Card>
+      )}
     </div>
   );
 }
