@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Outlet, Navigate } from 'react-router-dom';
 import { Navbar } from '../components/layout/Navbar';
 import { Sidebar } from '../components/layout/Sidebar';
+import { ForcePasswordModal } from '../components/common/ForcePasswordModal';
 import { useAuth } from '../context/AuthContext';
 
 export function AdminLayout() {
@@ -32,6 +33,7 @@ export function AdminLayout() {
           <Outlet />
         </main>
       </div>
+      <ForcePasswordModal />
     </div>
   );
 }

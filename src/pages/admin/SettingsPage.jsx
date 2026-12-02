@@ -18,11 +18,27 @@ import {
   RefreshCw,
   Download,
   Activity,
+  Key,
+  Copy,
+  Gift,
+  Tv,
 } from 'lucide-react';
 
 export function SettingsPage() {
   const { user, updateAdminProfile } = useAuth();
-  const { adminsList, addAdmin, deleteAdmin, settings, saveSettings } = useStudentDB();
+  const {
+    adminsList,
+    addAdmin,
+    deleteAdmin,
+    settings,
+    saveSettings,
+    cameras,
+    displayTokens,
+    createDisplayToken,
+    revokeDisplayToken,
+    rewardCycles,
+    distributeMonthlyRewards,
+  } = useStudentDB();
   const { addToast } = useToast();
 
   // Scoring Rules State
@@ -76,6 +92,46 @@ export function SettingsPage() {
   // Dual-DB Health & Quota State
   const [dbHealth, setDbHealth] = useState(null);
   const [healthLoading, setHealthLoading] = useState(false);
+
+  // Kiosk Display Token State
+  const [tokenLabel, setTokenLabel] = useState('');
+  const [tokenCamId, setTokenCamId] = useState('CAM-01');
+  const [tokenHours, setTokenHours] = useState(24);
+  const [generatedTokenInfo, setGeneratedTokenInfo] = useState(null);
+  const [distributingRewards, setDistributingRewards] = useState(false);
+
+  const handleCreateDisplayToken = async (e) => {
+    e.preventDefault();
+    if (!tokenLabel.trim()) return;
+    try {
+      const res = await createDisplayToken({
+        label: tokenLabel.trim(),
+        cameraId: tokenCamId,
+        expiresInHours: tokenHours,
+      });
+      setGeneratedTokenInfo(res);
+      setTokenLabel('');
+      addToast('Scoped Kiosk Display Token created! Copy it now — it is shown once.', 'success', 'Kiosk Token Issued');
+    } catch (err) {
+      addToast(err.message || 'Could not issue display token.', 'danger', 'Error');
+    }
+  };
+
+  const handleDistributeRewards = async () => {
+    setDistributingRewards(true);
+    try {
+      const cycle = await distributeMonthlyRewards();
+      addToast(
+        `Distributed +${cycle.points_per_student} pts to ${cycle.awarded_count} eligible student(s) for ${cycle.cycle_month}!`,
+        'success',
+        'Rewards Distributed'
+      );
+    } catch (err) {
+      addToast(err.message || 'Distribution skipped.', 'warning', 'Monthly Rewards');
+    } finally {
+      setDistributingRewards(false);
+    }
+  };
 
   const fetchDbHealth = useCallback(async () => {
     setHealthLoading(true);
@@ -413,12 +469,121 @@ export function SettingsPage() {
             </div>
           </div>
 
-          <div className="flex justify-end pt-4 border-t border-slate-100 dark:border-slate-700">
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-4 border-t border-slate-100 dark:border-slate-700">
+            <Button
+              type="button"
+              variant="outline"
+              icon={Gift}
+              disabled={distributingRewards}
+              onClick={handleDistributeRewards}
+            >
+              {distributingRewards ? 'Distributing...' : `Run Monthly Reward Cycle (${new Date().toISOString().slice(0, 7)})`}
+            </Button>
             <Button type="submit" variant="primary" icon={Save}>
               Save Scoring Rules
             </Button>
           </div>
+          {rewardCycles?.length > 0 && (
+            <div className="text-xs text-slate-500 dark:text-slate-400">
+              Latest cycle: <strong>{rewardCycles[0].cycle_month}</strong> — awarded {rewardCycles[0].points_per_student} pts to {rewardCycles[0].awarded_count} student(s).
+            </div>
+          )}
         </form>
+      </Card>
+
+      {/* 3b. Kiosk Display Node Tokens Card */}
+      <Card>
+        <div className="flex items-center gap-3 mb-6 pb-4 border-b border-slate-100 dark:border-slate-700">
+          <div className="p-2.5 rounded-xl bg-indigo-50 dark:bg-indigo-950/50 text-indigo-600 dark:text-indigo-400">
+            <Tv className="w-6 h-6" />
+          </div>
+          <div>
+            <h2 className="font-bold text-base text-slate-900 dark:text-white">HDMI / Kiosk Display Node Tokens</h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Issue revocable, camera-scoped tokens for unattended Monitor 2 displays without exposing Admin logins
+            </p>
+          </div>
+        </div>
+
+        <form onSubmit={handleCreateDisplayToken} className="grid grid-cols-1 sm:grid-cols-4 gap-3 mb-4">
+          <input
+            type="text"
+            required
+            placeholder="Monitor label (e.g. Lobby Display)"
+            value={tokenLabel}
+            onChange={(e) => setTokenLabel(e.target.value)}
+            className="sm:col-span-2 px-3 py-2 text-sm rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700"
+          />
+          <select
+            value={tokenCamId}
+            onChange={(e) => setTokenCamId(e.target.value)}
+            className="px-3 py-2 text-sm rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700"
+          >
+            {(cameras.length ? cameras : [{ id: 'CAM-01', name: 'CAM-01' }]).map((c) => (
+              <option key={c.id} value={c.id}>{c.id}</option>
+            ))}
+          </select>
+          <div className="flex gap-2">
+            <input
+              type="number"
+              min={1}
+              max={720}
+              value={tokenHours}
+              onChange={(e) => setTokenHours(Number(e.target.value))}
+              className="w-20 px-2 py-2 text-sm rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700"
+              title="Expiry hours"
+            />
+            <Button type="submit" variant="primary" size="sm" icon={Key} className="flex-1">
+              Issue
+            </Button>
+          </div>
+        </form>
+
+        {generatedTokenInfo?.rawToken && (
+          <div className="mb-4 p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 text-xs space-y-2">
+            <div className="font-bold text-emerald-800 dark:text-emerald-300">
+              One-Time Kiosk URL (copy now — token hash only is stored on server):
+            </div>
+            <div className="flex items-center gap-2">
+              <code className="flex-1 p-2 rounded bg-white dark:bg-slate-900 font-mono text-[11px] truncate">
+                {`${window.location.origin}/display/cctv/${generatedTokenInfo.tokenRecord.camera_id}#kiosk=${generatedTokenInfo.rawToken}`}
+              </code>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                icon={Copy}
+                onClick={() => {
+                  navigator.clipboard.writeText(
+                    `${window.location.origin}/display/cctv/${generatedTokenInfo.tokenRecord.camera_id}#kiosk=${generatedTokenInfo.rawToken}`
+                  );
+                  addToast('Kiosk display URL copied to clipboard.', 'success', 'Copied');
+                }}
+              >
+                Copy URL
+              </Button>
+            </div>
+          </div>
+        )}
+
+        <div className="space-y-2">
+          {(displayTokens || []).map((t) => (
+            <div key={t.id} className="flex items-center justify-between p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 text-xs">
+              <div>
+                <span className="font-bold text-slate-900 dark:text-white">{t.label}</span>
+                <span className="ml-2 font-mono text-blue-600">{t.camera_id}</span>
+                <span className="ml-2 text-slate-400">
+                  {t.revoked_at ? 'Revoked' : `Expires ${new Date(t.expires_at).toLocaleString()}`}
+                </span>
+              </div>
+              {!t.revoked_at && (
+                <Button size="sm" variant="danger" icon={Trash2} onClick={() => revokeDisplayToken(t.id)}>
+                  Revoke
+                </Button>
+              )}
+            </div>
+          ))}
+        </div>
       </Card>
 
       {/* 4. Multi-Database Health, Independent Quotas & Backup */}

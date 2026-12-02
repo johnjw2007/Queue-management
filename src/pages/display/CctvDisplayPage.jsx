@@ -1,6 +1,8 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useParams } from 'react-router-dom';
 import { useStudentDB } from '../../context/StudentDBContext';
+import { useAuth } from '../../context/AuthContext';
+import { apiRequest, getStoredDisplayToken } from '../../utils/apiClient';
 import {
   loadFaceModels,
   buildFaceMatcher,
@@ -17,7 +19,77 @@ import {
 
 export function CctvDisplayPage() {
   const { cameraId } = useParams();
-  const { students, violations, updateStudent, recordViolation, getCameraZoneConfig, cameras } = useStudentDB();
+  const { user } = useAuth();
+  const dbContext = useStudentDB();
+  const isKioskMode = user?.role !== 'admin' && Boolean(getStoredDisplayToken());
+
+  const [kioskFeed, setKioskFeed] = useState({ students: [], cameras: [], violations: [] });
+
+  useEffect(() => {
+    if (!isKioskMode) return;
+    let active = true;
+    const loadFeed = async () => {
+      try {
+        const res = await apiRequest(`/api/display/feed-config${cameraId ? `?cameraId=${encodeURIComponent(cameraId)}` : ''}`, {
+          useDisplayToken: true,
+        });
+        if (!active) return;
+        const faceMap = new Map((res.faceData || []).map((f) => [f.student_id, f]));
+        const mappedStudents = (res.students || []).map((s) => ({
+          id: s.id,
+          name: s.name,
+          registerNumber: s.register_number,
+          departmentId: s.department_id,
+          queueScore: Number(s.queue_score ?? 80),
+          weeklyDeduction: Number(s.weekly_deduction ?? 0),
+          faceDescriptor: faceMap.get(s.id)?.descriptor?.length ? faceMap.get(s.id).descriptor : null,
+        }));
+        const mappedCameras = (res.cameras || []).map((c) => ({
+          id: c.id,
+          name: c.name,
+          location: c.location,
+          isOnline: c.is_active ?? true,
+          zoneX: c.zone_x ?? 15,
+          zoneY: c.zone_y ?? 40,
+          zoneWidth: c.zone_width ?? 70,
+          zoneHeight: c.zone_height ?? 55,
+          penaltyPoints: c.penalty_points ?? 15,
+          penaltyTime: c.penalty_time ?? 5,
+        }));
+        setKioskFeed({
+          students: mappedStudents,
+          cameras: mappedCameras,
+          violations: res.violations || [],
+        });
+      } catch (err) {
+        console.warn('[Kiosk Display] Feed load failed:', err.message);
+      }
+    };
+    loadFeed();
+    const timer = setInterval(loadFeed, 15000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [isKioskMode, cameraId]);
+
+  const students = isKioskMode ? kioskFeed.students : dbContext.students;
+  const violations = isKioskMode ? kioskFeed.violations : dbContext.violations;
+  const cameras = isKioskMode ? kioskFeed.cameras : dbContext.cameras;
+
+  const recordViolation = useCallback(
+    async (payload) => {
+      if (isKioskMode) {
+        return apiRequest('/api/display/violations', {
+          method: 'POST',
+          useDisplayToken: true,
+          body: JSON.stringify(payload),
+        });
+      }
+      return dbContext.recordViolation(payload);
+    },
+    [isKioskMode, dbContext]
+  );
 
   // State
   const [currentTime, setCurrentTime] = useState(new Date().toLocaleTimeString());
@@ -27,8 +99,11 @@ export function CctvDisplayPage() {
   const [activeCamStatus, setActiveCamStatus] = useState('Proper Queue');
   const [webcamError, setWebcamError] = useState(null);
 
-  // Dynamic Queue Zone Parameters from shared Context / Live Admin changes
-  const camZoneConfig = getCameraZoneConfig(cameraId || 'CAM-01');
+  // Dynamic Queue Zone Parameters from shared Context / Kiosk feed
+  const camObj = cameras.find((c) => c.id === (cameraId || 'CAM-01')) || cameras[0];
+  const camZoneConfig = isKioskMode
+    ? camObj
+    : dbContext.getCameraZoneConfig(cameraId || 'CAM-01');
   const {
     zoneX = 15,
     zoneY = 40,

@@ -1,5 +1,6 @@
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:4000').replace(/\/$/, '');
 const TOKEN_STORAGE_KEY = 'queuesense_session_tokens';
+const DISPLAY_TOKEN_KEY = 'queuesense_kiosk_display_token';
 
 export function getStoredTokens() {
   try {
@@ -23,6 +24,23 @@ export function setStoredTokens(tokens, remember = false) {
   } else {
     sessionStorage.setItem(TOKEN_STORAGE_KEY, serialized);
     localStorage.removeItem(TOKEN_STORAGE_KEY);
+  }
+}
+
+export function getStoredDisplayToken() {
+  try {
+    return sessionStorage.getItem(DISPLAY_TOKEN_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+export function setStoredDisplayToken(token) {
+  try {
+    if (!token) sessionStorage.removeItem(DISPLAY_TOKEN_KEY);
+    else sessionStorage.setItem(DISPLAY_TOKEN_KEY, token);
+  } catch {
+    // ignore storage failures
   }
 }
 
@@ -54,13 +72,18 @@ async function refreshTokensIfPossible() {
 
 export async function apiRequest(path, options = {}) {
   const tokens = getStoredTokens();
+  const displayToken = options.displayToken || getStoredDisplayToken();
   const headers = {
     'Content-Type': 'application/json',
     ...(options.headers || {}),
   };
 
-  if (tokens?.accessToken && !headers.Authorization) {
+  if (options.useDisplayToken && displayToken) {
+    headers['X-Display-Token'] = displayToken;
+  } else if (tokens?.accessToken && !headers.Authorization) {
     headers.Authorization = `Bearer ${tokens.accessToken}`;
+  } else if (displayToken && !headers['X-Display-Token']) {
+    headers['X-Display-Token'] = displayToken;
   }
 
   const doFetch = (hdrs) =>
@@ -71,7 +94,7 @@ export async function apiRequest(path, options = {}) {
 
   let response = await doFetch(headers);
 
-  if (response.status === 401 && tokens?.refreshToken && !path.startsWith('/api/auth/login')) {
+  if (response.status === 401 && tokens?.refreshToken && !options.useDisplayToken && !path.startsWith('/api/auth/login')) {
     const newAccessToken = await refreshTokensIfPossible();
     if (newAccessToken) {
       response = await doFetch({ ...headers, Authorization: `Bearer ${newAccessToken}` });

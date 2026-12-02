@@ -2,12 +2,40 @@ import { MongoClient } from 'mongodb';
 import { env } from '../config/env.js';
 
 const FREE_TIER_LIMIT_BYTES = 536870912; // 512 MB Atlas M0 Free Tier
+const THIRTY_DAYS_SECONDS = 2592000;
 
 let client = null;
 let db = null;
 let connectingPromise = null;
 let lastError = null;
 let reconnectAttempts = 0;
+let indexesEnsured = false;
+
+/**
+ * Ensure TTL and query indexes exist so M0 512 MB free-tier storage stays bounded.
+ */
+async function ensureMongoIndexes(database) {
+  if (indexesEnsured) return;
+  try {
+    await Promise.all([
+      database.collection('telemetry_events').createIndex(
+        { recorded_at: 1 },
+        { expireAfterSeconds: THIRTY_DAYS_SECONDS, background: true, name: 'ttl_telemetry_30d' }
+      ),
+      database.collection('system_health_logs').createIndex(
+        { checked_at: 1 },
+        { expireAfterSeconds: THIRTY_DAYS_SECONDS, background: true, name: 'ttl_health_30d' }
+      ),
+      database.collection('appeal_audit_logs').createIndex(
+        { appeal_id: 1, recorded_at: -1 },
+        { background: true, name: 'idx_appeal_time' }
+      ),
+    ]);
+    indexesEnsured = true;
+  } catch (err) {
+    console.warn('[MongoDB] Index initialization warning:', err.message);
+  }
+}
 
 /**
  * Connect to MongoDB Atlas with retry & exponential backoff for free-tier resilience.
@@ -40,12 +68,14 @@ export async function connectMongo(maxRetries = 3) {
         db = client.db(env.MONGODB_DB_NAME);
         lastError = null;
         reconnectAttempts = 0;
+        await ensureMongoIndexes(db);
         return db;
       } catch (err) {
         lastError = err.message;
         reconnectAttempts = attempt;
         client = null;
         db = null;
+        indexesEnsured = false;
         if (attempt < maxRetries) {
           const backoffMs = Math.min(4000, 500 * Math.pow(2, attempt - 1));
           await new Promise((resolve) => setTimeout(resolve, backoffMs));
@@ -71,6 +101,7 @@ export async function recoverMongoConnection() {
   }
   client = null;
   db = null;
+  indexesEnsured = false;
   return connectMongo(3);
 }
 
@@ -162,5 +193,6 @@ export async function closeMongo() {
     await client.close().catch(() => {});
     client = null;
     db = null;
+    indexesEnsured = false;
   }
 }

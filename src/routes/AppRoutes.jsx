@@ -1,38 +1,52 @@
-import React from 'react';
+import React, { Suspense, lazy, useEffect, useState } from 'react';
 import { Routes, Route, Navigate } from 'react-router-dom';
 
-// Layouts
 import { StudentLayout } from '../layouts/StudentLayout';
 import { AdminLayout } from '../layouts/AdminLayout';
 import { AuthLayout } from '../layouts/AuthLayout';
-
-// Auth Pages
-import { LoginPage } from '../pages/auth/LoginPage';
-
-// Student Pages
-import { StudentDashboard } from '../pages/student/StudentDashboard';
-import { QueueHistoryPage } from '../pages/student/QueueHistoryPage';
-import { NotificationsPage } from '../pages/student/NotificationsPage';
-import { StudentProfilePage } from '../pages/student/StudentProfilePage';
-import { PerksStorePage } from '../pages/student/PerksStorePage';
-
-// Admin Pages
-import { AdminDashboard } from '../pages/admin/AdminDashboard';
-import { LiveMonitoringPage } from '../pages/admin/LiveMonitoringPage';
-import { StudentDatabasePage } from '../pages/admin/StudentDatabasePage';
-import { AnalyticsPage } from '../pages/admin/AnalyticsPage';
-import { ReportsPage } from '../pages/admin/ReportsPage';
-import { SettingsPage } from '../pages/admin/SettingsPage';
-
-// Dedicated HDMI CCTV Display Mode Page (Without Admin Navigation)
-import { CctvDisplayPage } from '../pages/display/CctvDisplayPage';
 import { useAuth } from '../context/AuthContext';
+import { getStoredDisplayToken, setStoredDisplayToken } from '../utils/apiClient';
 
-// Error Page
-import { NotFoundPage } from '../pages/NotFoundPage';
+const LoginPage = lazy(() => import('../pages/auth/LoginPage').then((m) => ({ default: m.LoginPage })));
+const StudentDashboard = lazy(() => import('../pages/student/StudentDashboard').then((m) => ({ default: m.StudentDashboard })));
+const QueueHistoryPage = lazy(() => import('../pages/student/QueueHistoryPage').then((m) => ({ default: m.QueueHistoryPage })));
+const NotificationsPage = lazy(() => import('../pages/student/NotificationsPage').then((m) => ({ default: m.NotificationsPage })));
+const StudentProfilePage = lazy(() => import('../pages/student/StudentProfilePage').then((m) => ({ default: m.StudentProfilePage })));
+const PerksStorePage = lazy(() => import('../pages/student/PerksStorePage').then((m) => ({ default: m.PerksStorePage })));
 
-function RequireAdminDisplay({ children }) {
+const AdminDashboard = lazy(() => import('../pages/admin/AdminDashboard').then((m) => ({ default: m.AdminDashboard })));
+const LiveMonitoringPage = lazy(() => import('../pages/admin/LiveMonitoringPage').then((m) => ({ default: m.LiveMonitoringPage })));
+const StudentDatabasePage = lazy(() => import('../pages/admin/StudentDatabasePage').then((m) => ({ default: m.StudentDatabasePage })));
+const AnalyticsPage = lazy(() => import('../pages/admin/AnalyticsPage').then((m) => ({ default: m.AnalyticsPage })));
+const ReportsPage = lazy(() => import('../pages/admin/ReportsPage').then((m) => ({ default: m.ReportsPage })));
+const SettingsPage = lazy(() => import('../pages/admin/SettingsPage').then((m) => ({ default: m.SettingsPage })));
+const CctvDisplayPage = lazy(() => import('../pages/display/CctvDisplayPage').then((m) => ({ default: m.CctvDisplayPage })));
+const NotFoundPage = lazy(() => import('../pages/NotFoundPage').then((m) => ({ default: m.NotFoundPage })));
+
+function PageLoader() {
+  return (
+    <div className="min-h-screen bg-slate-950 text-slate-300 flex items-center justify-center text-sm font-semibold">
+      Loading QueueSense AI...
+    </div>
+  );
+}
+
+function RequireAdminOrKioskDisplay({ children }) {
   const { user, authLoading } = useAuth();
+  const [hasKioskToken, setHasKioskToken] = useState(() => Boolean(getStoredDisplayToken()));
+
+  useEffect(() => {
+    const hash = window.location.hash || '';
+    if (hash.startsWith('#kiosk=')) {
+      const rawToken = decodeURIComponent(hash.slice('#kiosk='.length)).trim();
+      if (rawToken) {
+        setStoredDisplayToken(rawToken);
+        setHasKioskToken(true);
+      }
+      window.history.replaceState(null, '', window.location.pathname + window.location.search);
+    }
+  }, []);
+
   if (authLoading) {
     return (
       <div className="min-h-screen bg-slate-950 text-white flex items-center justify-center text-sm font-semibold">
@@ -40,48 +54,60 @@ function RequireAdminDisplay({ children }) {
       </div>
     );
   }
-  if (!user || user.role !== 'admin') {
-    return <Navigate to="/login" replace />;
+
+  if (user?.role === 'admin' || hasKioskToken) {
+    return children;
   }
-  return children;
+
+  return <Navigate to="/login" replace />;
 }
 
 export function AppRoutes() {
   return (
-    <Routes>
-      {/* Root redirect to login */}
-      <Route path="/" element={<Navigate to="/login" replace />} />
+    <Suspense fallback={<PageLoader />}>
+      <Routes>
+        <Route path="/" element={<Navigate to="/login" replace />} />
 
-      {/* Auth Routes */}
-      <Route element={<AuthLayout />}>
-        <Route path="/login" element={<LoginPage />} />
-      </Route>
+        <Route element={<AuthLayout />}>
+          <Route path="/login" element={<LoginPage />} />
+        </Route>
 
-      {/* Dedicated HDMI Secondary Monitor Display Route (Admin Session Required) */}
-      <Route path="/display/cctv" element={<RequireAdminDisplay><CctvDisplayPage /></RequireAdminDisplay>} />
-      <Route path="/display/cctv/:cameraId" element={<RequireAdminDisplay><CctvDisplayPage /></RequireAdminDisplay>} />
+        <Route
+          path="/display/cctv"
+          element={
+            <RequireAdminOrKioskDisplay>
+              <CctvDisplayPage />
+            </RequireAdminOrKioskDisplay>
+          }
+        />
+        <Route
+          path="/display/cctv/:cameraId"
+          element={
+            <RequireAdminOrKioskDisplay>
+              <CctvDisplayPage />
+            </RequireAdminOrKioskDisplay>
+          }
+        />
 
-      {/* Student Routes */}
-      <Route element={<StudentLayout />}>
-        <Route path="/student" element={<StudentDashboard />} />
-        <Route path="/student/history" element={<QueueHistoryPage />} />
-        <Route path="/student/notifications" element={<NotificationsPage />} />
-        <Route path="/student/perks" element={<PerksStorePage />} />
-        <Route path="/student/profile" element={<StudentProfilePage />} />
-      </Route>
+        <Route element={<StudentLayout />}>
+          <Route path="/student" element={<StudentDashboard />} />
+          <Route path="/student/history" element={<QueueHistoryPage />} />
+          <Route path="/student/notifications" element={<NotificationsPage />} />
+          <Route path="/student/perks" element={<PerksStorePage />} />
+          <Route path="/student/profile" element={<StudentProfilePage />} />
+        </Route>
 
-      {/* Admin Routes */}
-      <Route element={<AdminLayout />}>
-        <Route path="/admin" element={<AdminDashboard />} />
-        <Route path="/admin/live" element={<LiveMonitoringPage />} />
-        <Route path="/admin/database" element={<StudentDatabasePage />} />
-        <Route path="/admin/analytics" element={<AnalyticsPage />} />
-        <Route path="/admin/reports" element={<ReportsPage />} />
-        <Route path="/admin/settings" element={<SettingsPage />} />
-      </Route>
+        <Route element={<AdminLayout />}>
+          <Route path="/admin" element={<AdminDashboard />} />
+          <Route path="/admin/live" element={<LiveMonitoringPage />} />
+          <Route path="/admin/database" element={<StudentDatabasePage />} />
+          <Route path="/admin/analytics" element={<AnalyticsPage />} />
+          <Route path="/admin/reports" element={<ReportsPage />} />
+          <Route path="/admin/settings" element={<SettingsPage />} />
+        </Route>
 
-      {/* 404 Fallback */}
-      <Route path="*" element={<NotFoundPage />} />
-    </Routes>
+        <Route path="*" element={<NotFoundPage />} />
+      </Routes>
+    </Suspense>
   );
 }

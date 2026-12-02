@@ -11,7 +11,9 @@ import {
   User,
   Shield,
   Sparkles,
-  ChevronDown
+  ChevronDown,
+  Gift,
+  History
 } from 'lucide-react';
 
 export function Navbar({ onToggleSidebar }) {
@@ -142,13 +144,29 @@ export function Navbar({ onToggleSidebar }) {
                 </div>
                 
                 {user?.role === 'student' && (
-                  <Link
-                    to="/student/profile"
-                    onClick={() => setProfileOpen(false)}
-                    className="flex items-center gap-2 w-full px-3 py-2 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700/60 rounded-xl transition"
-                  >
-                    <User className="w-4 h-4 text-blue-500" /> View Student ID Card
-                  </Link>
+                  <>
+                    <Link
+                      to="/student/profile"
+                      onClick={() => setProfileOpen(false)}
+                      className="flex items-center gap-2 w-full px-3 py-2 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700/60 rounded-xl transition"
+                    >
+                      <User className="w-4 h-4 text-blue-500" /> View Student ID Card
+                    </Link>
+                    <Link
+                      to="/student/perks"
+                      onClick={() => setProfileOpen(false)}
+                      className="flex items-center gap-2 w-full px-3 py-2 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700/60 rounded-xl transition"
+                    >
+                      <Gift className="w-4 h-4 text-emerald-500" /> Campus Perks Store
+                    </Link>
+                    <Link
+                      to="/student/history"
+                      onClick={() => setProfileOpen(false)}
+                      className="flex items-center gap-2 w-full px-3 py-2 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700/60 rounded-xl transition"
+                    >
+                      <History className="w-4 h-4 text-indigo-500" /> History & Appeals
+                    </Link>
+                  </>
                 )}
 
                 {user?.role === 'admin' && (

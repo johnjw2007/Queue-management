@@ -76,6 +76,9 @@ export function StudentDBProvider({ children }) {
   const [violations, setViolations] = useState([]);
   const [cameras, setCameras] = useState([]);
   const [adminsList, setAdminsList] = useState([]);
+  const [appeals, setAppeals] = useState([]);
+  const [displayTokens, setDisplayTokens] = useState([]);
+  const [rewardCycles, setRewardCycles] = useState([]);
   const [settings, setSettings] = useState({
     maxMonthlyReward: 50,
     weeklyDeduction: 15,
@@ -94,6 +97,9 @@ export function StudentDBProvider({ children }) {
       setViolations([]);
       setCameras([]);
       setAdminsList([]);
+      setAppeals([]);
+      setDisplayTokens([]);
+      setRewardCycles([]);
       setNotifications([]);
       setRedemptions([]);
       setLoading(false);
@@ -113,6 +119,9 @@ export function StudentDBProvider({ children }) {
         setStudents((data.students || []).map((s) => mapStudentRow(s, deptMap, faceMap)));
         setViolations(data.violations || []);
         setAdminsList(data.admins || []);
+        setAppeals(data.appeals || []);
+        setDisplayTokens(data.displayTokens || []);
+        setRewardCycles(data.rewardCycles || []);
         setPerks(data.perks || []);
         if (data.settings) {
           setSettings({
@@ -137,6 +146,7 @@ export function StudentDBProvider({ children }) {
         setNotifications(data.notifications || []);
         setPerks(data.perks || []);
         setRedemptions(data.redemptions || []);
+        setAppeals(data.appeals || []);
         setCloudConnected(true);
       }
     } catch (err) {
@@ -151,7 +161,6 @@ export function StudentDBProvider({ children }) {
     fetchCloudData();
   }, [fetchCloudData]);
 
-  // Realtime listener using authenticated Supabase JWT
   useEffect(() => {
     if (!isCloudConfigured || !user) return;
 
@@ -165,6 +174,9 @@ export function StudentDBProvider({ children }) {
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'notifications' }, () => {
         if (user.role === 'student') fetchCloudData();
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'violation_appeals' }, () => {
+        fetchCloudData();
       })
       .subscribe();
 
@@ -236,20 +248,17 @@ export function StudentDBProvider({ children }) {
     [cameras]
   );
 
-  const updateZoneConfig = useCallback(
-    async (newConfig, cameraId = 'CAM-01') => {
-      setCameras((prev) => prev.map((c) => (c.id === cameraId ? { ...c, ...newConfig } : c)));
-      try {
-        await apiRequest(`/api/admin/cameras/${cameraId}`, {
-          method: 'PUT',
-          body: JSON.stringify(newConfig),
-        });
-      } catch (err) {
-        console.warn('[QueueSense] Zone sync failed:', err.message);
-      }
-    },
-    []
-  );
+  const updateZoneConfig = useCallback(async (newConfig, cameraId = 'CAM-01') => {
+    setCameras((prev) => prev.map((c) => (c.id === cameraId ? { ...c, ...newConfig } : c)));
+    try {
+      await apiRequest(`/api/admin/cameras/${cameraId}`, {
+        method: 'PUT',
+        body: JSON.stringify(newConfig),
+      });
+    } catch (err) {
+      console.warn('[QueueSense] Zone sync failed:', err.message);
+    }
+  }, []);
 
   const saveSettings = async (newSettings) => {
     const res = await apiRequest('/api/admin/settings', {
@@ -302,6 +311,38 @@ export function StudentDBProvider({ children }) {
     return res.violation;
   };
 
+  const createDisplayToken = async ({ label, cameraId, expiresInHours = 24 }) => {
+    const res = await apiRequest('/api/admin/display-tokens', {
+      method: 'POST',
+      body: JSON.stringify({ label, cameraId, expiresInHours }),
+    });
+    await fetchCloudData();
+    return res;
+  };
+
+  const revokeDisplayToken = async (tokenId) => {
+    await apiRequest(`/api/admin/display-tokens/${tokenId}`, { method: 'DELETE' });
+    await fetchCloudData();
+  };
+
+  const resolveAppeal = async (appealId, decision, reviewNote = '') => {
+    const res = await apiRequest(`/api/admin/appeals/${appealId}/resolve`, {
+      method: 'POST',
+      body: JSON.stringify({ decision, reviewNote }),
+    });
+    await fetchCloudData();
+    return res;
+  };
+
+  const distributeMonthlyRewards = async (cycleMonth) => {
+    const res = await apiRequest('/api/admin/rewards/distribute', {
+      method: 'POST',
+      body: JSON.stringify(cycleMonth ? { cycleMonth } : {}),
+    });
+    await fetchCloudData();
+    return res.cycle;
+  };
+
   // ─── Student Operations ────────────────────────────────────────────────────
   const redeemPerk = async (perkId) => {
     const res = await apiRequest('/api/student/perks/redeem', {
@@ -315,6 +356,15 @@ export function StudentDBProvider({ children }) {
     return res;
   };
 
+  const submitAppeal = async (violationId, reason) => {
+    const res = await apiRequest('/api/student/appeals', {
+      method: 'POST',
+      body: JSON.stringify({ violationId, reason }),
+    });
+    await fetchCloudData();
+    return res.appeal;
+  };
+
   const markNotificationRead = async (notifId) => {
     await apiRequest(`/api/student/notifications/${notifId}/read`, { method: 'PATCH' });
     setNotifications((prev) => prev.map((n) => (n.id === notifId ? { ...n, is_read: true } : n)));
@@ -325,7 +375,6 @@ export function StudentDBProvider({ children }) {
     setNotifications((prev) => prev.map((n) => ({ ...n, is_read: true })));
   };
 
-  // ─── Authoritative Department Stats ────────────────────────────────────────
   const getDepartmentStats = useCallback(() => {
     const deptMap = createDeptMap(departments);
     const counts = new Map();
@@ -392,6 +441,9 @@ export function StudentDBProvider({ children }) {
         violations,
         cameras,
         adminsList,
+        appeals,
+        displayTokens,
+        rewardCycles,
         settings,
         perks,
         redemptions,
@@ -410,7 +462,12 @@ export function StudentDBProvider({ children }) {
         addAdmin,
         deleteAdmin,
         recordViolation,
+        createDisplayToken,
+        revokeDisplayToken,
+        resolveAppeal,
+        distributeMonthlyRewards,
         redeemPerk,
+        submitAppeal,
         markNotificationRead,
         markAllNotificationsRead,
         getDepartmentStats,

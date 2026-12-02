@@ -1,10 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { requireAuth, requireAdmin } from '../middleware/auth.js';
-import { recordViolationUnified, recordTelemetryUnified } from '../services/unifiedRouter.js';
-
-const router = Router();
-router.use(requireAuth, requireAdmin);
+import { requireAuth as defaultRequireAuth, requireAdmin as defaultRequireAdmin } from '../middleware/auth.js';
+import * as defaultRouterService from '../services/unifiedRouter.js';
 
 const violationSchema = z.object({
   studentId: z.string().uuid(),
@@ -20,42 +17,53 @@ const telemetrySchema = z.object({
   faces: z.array(z.record(z.any())).max(50).optional(),
 });
 
-router.post('/violations', async (req, res, next) => {
-  try {
-    const parsed = violationSchema.safeParse(req.body);
-    if (!parsed.success) {
-      return res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid violation payload' });
+export function createViolationsRoutes({
+  requireAuth = defaultRequireAuth,
+  requireAdmin = defaultRequireAdmin,
+  routerService = defaultRouterService,
+} = {}) {
+  const router = Router();
+  router.use(requireAuth, requireAdmin);
+
+  router.post('/violations', async (req, res, next) => {
+    try {
+      const parsed = violationSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid violation payload' });
+      }
+
+      const result = await routerService.recordViolationUnified({
+        actorId: req.user.id,
+        studentId: parsed.data.studentId,
+        cameraId: parsed.data.cameraId,
+        reason: parsed.data.reason,
+        evidence: parsed.data.evidence || {},
+      });
+
+      return res.status(201).json(result);
+    } catch (err) {
+      return next(err);
     }
+  });
 
-    const result = await recordViolationUnified({
-      actorId: req.user.id,
-      studentId: parsed.data.studentId,
-      cameraId: parsed.data.cameraId,
-      reason: parsed.data.reason,
-      evidence: parsed.data.evidence || {},
-    });
+  router.post('/telemetry', async (req, res, next) => {
+    try {
+      const parsed = telemetrySchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid telemetry payload' });
+      }
 
-    return res.status(201).json(result);
-  } catch (err) {
-    return next(err);
-  }
-});
-
-router.post('/telemetry', async (req, res, next) => {
-  try {
-    const parsed = telemetrySchema.safeParse(req.body);
-    if (!parsed.success) {
-      return res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid telemetry payload' });
+      const doc = await routerService.recordTelemetryUnified({
+        ...parsed.data,
+        actorId: req.user.id,
+      });
+      return res.status(201).json({ telemetry: doc });
+    } catch (err) {
+      return next(err);
     }
+  });
 
-    const doc = await recordTelemetryUnified({
-      ...parsed.data,
-      actorId: req.user.id,
-    });
-    return res.status(201).json({ telemetry: doc });
-  } catch (err) {
-    return next(err);
-  }
-});
+  return router;
+}
 
-export default router;
+export default createViolationsRoutes();

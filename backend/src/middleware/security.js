@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import helmet from 'helmet';
 import cors from 'cors';
 import rateLimit from 'express-rate-limit';
@@ -7,18 +8,21 @@ export const securityHeaders = helmet({
   crossOriginResourcePolicy: { policy: 'cross-origin' },
 });
 
-export const strictCors = cors({
-  origin(origin, callback) {
-    // Allow same-origin / server-to-server / curl (no Origin header) and explicitly allowed origins
-    if (!origin || env.ALLOWED_ORIGINS.includes(origin)) {
-      return callback(null, true);
-    }
-    return callback(new Error('Origin not allowed by CORS policy'));
-  },
-  credentials: true,
-  methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-  allowedHeaders: ['Content-Type', 'Authorization'],
-});
+export function createCorsMiddleware(allowedOrigins = env.ALLOWED_ORIGINS) {
+  return cors({
+    origin(origin, callback) {
+      if (!origin || allowedOrigins.includes(origin)) {
+        return callback(null, true);
+      }
+      return callback(new Error('Origin not allowed by CORS policy'));
+    },
+    credentials: true,
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'X-Display-Token', 'X-Request-Id'],
+  });
+}
+
+export const strictCors = createCorsMiddleware();
 
 export const apiRateLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
@@ -37,9 +41,34 @@ export const authRateLimiter = rateLimit({
 });
 
 /**
+ * Attach a correlation X-Request-Id and emit minimal structured logs without PII/secrets.
+ */
+export function requestContext(req, res, next) {
+  const requestId = req.headers['x-request-id'] || crypto.randomUUID();
+  req.requestId = String(requestId);
+  res.setHeader('X-Request-Id', req.requestId);
+
+  const startedAt = Date.now();
+  res.on('finish', () => {
+    if (env.NODE_ENV !== 'test') {
+      console.log(
+        JSON.stringify({
+          requestId: req.requestId,
+          method: req.method,
+          path: req.originalUrl,
+          status: res.statusCode,
+          durationMs: Date.now() - startedAt,
+        })
+      );
+    }
+  });
+  next();
+}
+
+/**
  * Centralized error handler that prevents leaking internal stack traces or DB secrets.
  */
-export function errorHandler(err, _req, res, _next) {
+export function errorHandler(err, req, res, _next) {
   if (err?.message === 'Origin not allowed by CORS policy') {
     return res.status(403).json({ error: 'CORS origin denied' });
   }
@@ -48,13 +77,17 @@ export function errorHandler(err, _req, res, _next) {
   }
 
   const status = err?.statusCode || err?.status || 500;
-  if (status >= 500) {
-    console.error('[QueueSense Backend Error]', err?.message || err);
+  if (status >= 500 && env.NODE_ENV !== 'test') {
+    console.error('[QueueSense Backend Error]', {
+      requestId: req?.requestId,
+      message: err?.message || String(err),
+    });
   }
 
   return res.status(status).json({
     error: status >= 500 && env.NODE_ENV === 'production'
       ? 'Internal server error'
       : err?.message || 'Request failed',
+    requestId: req?.requestId,
   });
 }
