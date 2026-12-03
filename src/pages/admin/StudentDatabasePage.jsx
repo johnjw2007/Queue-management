@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useStudentDB } from '../../hooks/useStudentDB';
 import { useToast } from '../../hooks/useToast';
+import { compressImageFile } from '../../utils/imageCompression';
 import { Modal } from '../../components/common/Modal';
 import { Button } from '../../components/common/Button';
 import {
@@ -53,15 +54,16 @@ function StudentFormModal({ isOpen, onClose, editStudent = null }) {
     }
   };
 
-  const handlePhotoUpload = (e) => {
+  const handlePhotoUpload = async (e) => {
     const file = e.target.files[0];
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = (ev) => {
-      setPhotoPreview(ev.target.result);
-      setForm(prev => ({ ...prev, facePhoto: ev.target.result }));
-    };
-    reader.readAsDataURL(file);
+    try {
+      const compressed = await compressImageFile(file, { maxDimension: 320, quality: 0.78 });
+      setPhotoPreview(compressed);
+      setForm((prev) => ({ ...prev, facePhoto: compressed }));
+    } catch {
+      addToast('Could not process selected image.', 'danger', 'Image Error');
+    }
   };
 
   const handleSubmit = async (e) => {

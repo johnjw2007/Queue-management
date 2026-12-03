@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { supabase } from '../utils/supabaseClient';
-import { apiRequest, getStoredTokens, setStoredTokens } from '../utils/apiClient';
+import { apiRequest, getStoredTokens, setStoredTokens, resolveMediaUrl } from '../utils/apiClient';
 import { AuthContext } from './contexts';
 
 function mapUserState(profile, student = null) {
@@ -11,7 +11,7 @@ function mapUserState(profile, student = null) {
       role: 'student',
       name: student.name || profile.full_name,
       email: student.email || profile.email,
-      avatar: student.avatar_url || profile.avatar_url,
+      avatar: resolveMediaUrl(student.avatar_url || profile.avatar_url),
       registerNumber: student.register_number,
       username: student.username,
       departmentId: student.department_id,
@@ -35,7 +35,7 @@ function mapUserState(profile, student = null) {
     role: profile.role,
     name: profile.full_name,
     email: profile.email,
-    avatar: profile.avatar_url,
+    avatar: resolveMediaUrl(profile.avatar_url),
     department: profile.department || 'Campus Security & Discipline',
     institution: profile.institution || 'Saveetha Engineering College',
     mustChangePassword: Boolean(profile.must_change_password),

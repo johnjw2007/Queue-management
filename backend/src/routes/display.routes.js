@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { supabaseAdmin as defaultSupabaseAdmin } from '../db/supabase.js';
 import { requireAdminOrDisplayToken as defaultRequireDisplayOrAdmin } from '../middleware/auth.js';
 import * as defaultRouterService from '../services/unifiedRouter.js';
+import { getCachedResponse, setCachedResponse, invalidateCache, trackSupabaseEgress, signMediaUrl } from '../services/egressGuard.js';
 
 const violationSchema = z.object({
   studentId: z.string().uuid(),
@@ -32,6 +33,10 @@ export function createDisplayRoutes({
   router.get('/feed-config', async (req, res, next) => {
     try {
       const requestedCameraId = req.query.cameraId ? String(req.query.cameraId) : req.displayNode?.camera_id;
+      const cacheKey = `display:feed:${requestedCameraId || 'all'}`;
+      const cached = getCachedResponse(cacheKey);
+      if (cached) return res.json(cached);
+
       let camQuery = supabaseAdmin.from('cameras').select('*').order('id');
       if (req.displayNode?.camera_id) {
         camQuery = camQuery.eq('id', req.displayNode.camera_id);
@@ -52,13 +57,16 @@ export function createDisplayRoutes({
           .limit(20),
       ]);
 
-      return res.json({
+      const payload = {
         cameras: cameras || [],
         students: students || [],
-        faceData: faceData || [],
+        faceData: (faceData || []).map((f) => ({ ...f, photo_path: signMediaUrl(f.photo_path) })),
         violations: violations || [],
         scopedCameraId: req.displayNode?.camera_id || null,
-      });
+      };
+      trackSupabaseEgress(payload);
+      setCachedResponse(cacheKey, payload, 5000);
+      return res.json(payload);
     } catch (err) {
       return next(err);
     }
@@ -80,6 +88,9 @@ export function createDisplayRoutes({
         evidence: parsed.data.evidence || {},
       });
 
+      invalidateCache('admin:overview');
+      invalidateCache('display:feed');
+      invalidateCache(`student:${parsed.data.studentId}`);
       return res.status(201).json(result);
     } catch (err) {
       return next(err);

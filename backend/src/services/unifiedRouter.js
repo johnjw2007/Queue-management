@@ -3,6 +3,7 @@ import { ObjectId } from 'mongodb';
 import { supabaseAdmin as defaultSupabaseAdmin, getSupabaseHealthAndQuota as defaultGetSupabaseHealth } from '../db/supabase.js';
 import { withMongoRecovery as defaultWithMongoRecovery, getMongoHealthAndQuota as defaultGetMongoHealth } from '../db/mongodb.js';
 import { hashDisplayToken } from '../middleware/auth.js';
+import { getEgressStats } from './egressGuard.js';
 
 function sha256(obj) {
   return crypto.createHash('sha256').update(JSON.stringify(obj)).digest('hex');
@@ -645,15 +646,86 @@ export function createUnifiedRouter({
     };
   }
 
+  async function saveMediaUnified({ ownerId, ownerType = 'student', dataUrl }) {
+    if (!dataUrl || typeof dataUrl !== 'string') return null;
+    if (!dataUrl.startsWith('data:image/')) {
+      return dataUrl; // External HTTPS URL or already an /api/media/ path
+    }
+
+    const match = /^data:(image\/[a-zA-Z0-9.+-]+);base64,([A-Za-z0-9+/=]+)$/.exec(dataUrl);
+    if (!match) {
+      const err = new Error('Invalid base64 image format');
+      err.statusCode = 400;
+      throw err;
+    }
+
+    const mimeType = match[1];
+    const base64Data = match[2];
+    const rawBytes = Buffer.byteLength(base64Data, 'base64');
+    if (rawBytes > 262144) {
+      const err = new Error('Image exceeds 256 KB compressed limit');
+      err.statusCode = 413;
+      throw err;
+    }
+
+    const checksum = crypto.createHash('sha256').update(base64Data).digest('hex');
+    const doc = {
+      owner_id: String(ownerId),
+      owner_type: ownerType,
+      mime_type: mimeType,
+      data_base64: base64Data,
+      size_bytes: rawBytes,
+      checksum,
+      updated_at: new Date(),
+    };
+
+    const mongoRes = await withMongoRecovery((db) =>
+      db.collection('student_media').updateOne(
+        { owner_id: String(ownerId) },
+        { $set: doc },
+        { upsert: true }
+      )
+    );
+
+    if (!mongoRes.ok) {
+      throw new Error(`Failed to store media in MongoDB Atlas: ${mongoRes.error}`);
+    }
+
+    await registerStorageLocation({
+      entityType: 'media',
+      entityId: String(ownerId),
+      primaryStore: 'mongodb',
+      supabaseTable: null,
+      mongoCollection: 'student_media',
+      mongoDocId: String(ownerId),
+      payload: { owner_id: ownerId, size_bytes: rawBytes, checksum },
+    });
+
+    return `/api/media/${encodeURIComponent(String(ownerId))}`;
+  }
+
+  async function getMediaByOwnerId(ownerId) {
+    const res = await withMongoRecovery((db) =>
+      db.collection('student_media').findOne({ owner_id: String(ownerId) })
+    );
+    return res.ok ? res.data : null;
+  }
+
   async function collectDbHealth({ persistSnapshot = true } = {}) {
     const [supabase, mongodb] = await Promise.all([
       getSupabaseHealthAndQuota(),
       getMongoHealthAndQuota(),
     ]);
 
+    const egress = getEgressStats();
+    const supabaseWithEgress = { ...supabase, egress };
+
     const warnings = [];
     if (supabase.quota && supabase.quota.utilizationPct >= 80) {
-      warnings.push(`Supabase free-tier usage at ${supabase.quota.utilizationPct}% of 500 MB`);
+      warnings.push(`Supabase DB size at ${supabase.quota.utilizationPct}% of 500 MB`);
+    }
+    if (egress.utilizationPct >= 75) {
+      warnings.push(`Supabase estimated monthly egress at ${egress.utilizationPct}% of 5.5 GB`);
     }
     if (mongodb.quota && mongodb.quota.utilizationPct >= 80) {
       warnings.push(`MongoDB Atlas M0 usage at ${mongodb.quota.utilizationPct}% of 512 MB`);
@@ -665,9 +737,9 @@ export function createUnifiedRouter({
         supabase.status === 'healthy' && (mongodb.status === 'healthy' || mongodb.status === 'unconfigured')
           ? 'healthy'
           : 'degraded',
-      quotaNote: 'Supabase (500 MB) and MongoDB Atlas M0 (512 MB) quotas are tracked independently.',
+      quotaNote: 'Supabase (500 MB DB, 5.5 GB egress) and MongoDB Atlas M0 (512 MB) quotas are tracked independently.',
       warnings,
-      supabase,
+      supabase: supabaseWithEgress,
       mongodb,
     };
 
@@ -761,6 +833,8 @@ export function createUnifiedRouter({
     listTelemetryEvents,
     listHealthHistory,
     getUnifiedRecord,
+    saveMediaUnified,
+    getMediaByOwnerId,
     collectDbHealth,
     exportUnifiedBackup,
   };
@@ -779,6 +853,8 @@ export const {
   listTelemetryEvents,
   listHealthHistory,
   getUnifiedRecord,
+  saveMediaUnified,
+  getMediaByOwnerId,
   collectDbHealth,
   exportUnifiedBackup,
 } = defaultRouter;

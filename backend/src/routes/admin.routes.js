@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { supabaseAdmin as defaultSupabaseAdmin } from '../db/supabase.js';
 import { requireAuth as defaultRequireAuth, requireAdmin as defaultRequireAdmin } from '../middleware/auth.js';
 import * as defaultRouterService from '../services/unifiedRouter.js';
+import { getCachedResponse, setCachedResponse, invalidateCache, trackSupabaseEgress, signMediaUrl } from '../services/egressGuard.js';
 
 const ROOT_ADMIN_LOGIN_ID = '212224040141';
 
@@ -137,6 +138,11 @@ export function createAdminRoutes({
 
   router.get('/overview', async (_req, res, next) => {
     try {
+      const cached = getCachedResponse('admin:overview');
+      if (cached) {
+        return res.json(cached);
+      }
+
       const [
         { data: departments },
         { data: cameras },
@@ -170,19 +176,32 @@ export function createAdminRoutes({
         supabaseAdmin.from('reward_cycles').select('*').order('executed_at', { ascending: false }).limit(24),
       ]);
 
-      return res.json({
+      const payload = {
         departments: departments || [],
         cameras: cameras || [],
-        students: students || [],
-        faceData: faceData || [],
+        students: (students || []).map((s) => ({
+          ...s,
+          avatar_url: signMediaUrl(s.avatar_url),
+        })),
+        faceData: (faceData || []).map((f) => ({
+          ...f,
+          photo_path: signMediaUrl(f.photo_path),
+        })),
         violations: violations || [],
         settings: settings || null,
         perks: perks || [],
-        admins: admins || [],
+        admins: (admins || []).map((a) => ({
+          ...a,
+          avatar_url: signMediaUrl(a.avatar_url),
+        })),
         appeals: appeals || [],
         displayTokens: displayTokens || [],
         rewardCycles: rewardCycles || [],
-      });
+      };
+
+      trackSupabaseEgress(payload);
+      setCachedResponse('admin:overview', payload, 5000);
+      return res.json(payload);
     } catch (err) {
       return next(err);
     }
@@ -211,6 +230,10 @@ export function createAdminRoutes({
         return res.status(409).json({ error: authErr?.message || 'Could not create admin auth user' });
       }
 
+      const storedAvatar = avatarUrl
+        ? await routerService.saveMediaUnified({ ownerId: created.user.id, ownerType: 'admin', dataUrl: avatarUrl })
+        : null;
+
       const { data: profile, error: profErr } = await supabaseAdmin
         .from('profiles')
         .insert({
@@ -218,7 +241,7 @@ export function createAdminRoutes({
           role: 'admin',
           full_name: name,
           email: email || authEmail,
-          avatar_url: avatarUrl || null,
+          avatar_url: storedAvatar,
           login_id: loginId,
           department: department || 'Campus Security & Discipline',
           institution: 'Saveetha Engineering College',
@@ -232,7 +255,10 @@ export function createAdminRoutes({
         return res.status(409).json({ error: profErr.message });
       }
 
-      return res.status(201).json({ admin: profile });
+      invalidateCache('admin:overview');
+      return res.status(201).json({
+        admin: { ...profile, avatar_url: signMediaUrl(profile.avatar_url) },
+      });
     } catch (err) {
       return next(err);
     }
@@ -261,7 +287,11 @@ export function createAdminRoutes({
       if (name !== undefined) profileUpdates.full_name = name;
       if (email !== undefined) profileUpdates.email = email.toLowerCase();
       if (department !== undefined) profileUpdates.department = department;
-      if (avatarUrl !== undefined) profileUpdates.avatar_url = avatarUrl;
+      if (avatarUrl !== undefined) {
+        profileUpdates.avatar_url = avatarUrl
+          ? await routerService.saveMediaUnified({ ownerId: targetId, ownerType: 'admin', dataUrl: avatarUrl })
+          : null;
+      }
 
       const { data: updated, error: updErr } = await supabaseAdmin
         .from('profiles')
@@ -272,7 +302,8 @@ export function createAdminRoutes({
         .single();
 
       if (updErr) return res.status(400).json({ error: updErr.message });
-      return res.json({ admin: updated });
+      invalidateCache('admin:overview');
+      return res.json({ admin: { ...updated, avatar_url: signMediaUrl(updated.avatar_url) } });
     } catch (err) {
       return next(err);
     }
@@ -297,6 +328,7 @@ export function createAdminRoutes({
 
       await supabaseAdmin.from('profiles').delete().eq('id', targetId);
       await supabaseAdmin.auth.admin.deleteUser(targetId);
+      invalidateCache('admin:overview');
       return res.json({ ok: true });
     } catch (err) {
       return next(err);
@@ -329,12 +361,17 @@ export function createAdminRoutes({
       }
 
       const uid = created.user.id;
+      const rawMediaInput = d.facePhoto || d.avatarUrl || null;
+      const storedMediaRef = rawMediaInput
+        ? await routerService.saveMediaUnified({ ownerId: uid, ownerType: 'student', dataUrl: rawMediaInput })
+        : null;
+
       const { error: profErr } = await supabaseAdmin.from('profiles').insert({
         id: uid,
         role: 'student',
         full_name: d.name,
         email: d.email || authEmail,
-        avatar_url: d.avatarUrl || null,
+        avatar_url: storedMediaRef,
         login_id: d.registerNumber,
         department: d.department || deptId,
         must_change_password: true,
@@ -355,7 +392,7 @@ export function createAdminRoutes({
           department_id: deptId,
           email: d.email ? d.email.toLowerCase() : null,
           phone: d.phone || null,
-          avatar_url: d.avatarUrl || null,
+          avatar_url: storedMediaRef,
           queue_score: d.queueScore,
           monthly_reward_points: d.monthlyRewardPoints,
         })
@@ -368,15 +405,17 @@ export function createAdminRoutes({
         return res.status(409).json({ error: stuErr.message });
       }
 
-      if (d.faceDescriptor || d.facePhoto) {
+      if (d.faceDescriptor || storedMediaRef) {
         await supabaseAdmin.from('face_data').upsert({
           student_id: uid,
           descriptor: d.faceDescriptor || [],
-          photo_path: d.facePhoto || null,
+          photo_path: storedMediaRef,
         });
       }
 
-      return res.status(201).json({ student });
+      invalidateCache('admin:overview');
+      invalidateCache('display:feed');
+      return res.status(201).json({ student: { ...student, avatar_url: signMediaUrl(student.avatar_url) } });
     } catch (err) {
       return next(err);
     }
@@ -392,12 +431,19 @@ export function createAdminRoutes({
       const studentId = req.params.id;
       const d = parsed.data;
       const updates = {};
+      let storedMediaRef;
+      const incomingMedia = d.facePhoto !== undefined ? d.facePhoto : d.avatarUrl;
+      if (incomingMedia !== undefined) {
+        storedMediaRef = incomingMedia
+          ? await routerService.saveMediaUnified({ ownerId: studentId, ownerType: 'student', dataUrl: incomingMedia })
+          : null;
+        updates.avatar_url = storedMediaRef;
+      }
       if (d.name !== undefined) updates.name = d.name;
       if (d.registerNumber !== undefined) updates.register_number = d.registerNumber;
       if (d.username !== undefined) updates.username = d.username.toLowerCase();
       if (d.email !== undefined) updates.email = d.email ? d.email.toLowerCase() : null;
       if (d.phone !== undefined) updates.phone = d.phone;
-      if (d.avatarUrl !== undefined) updates.avatar_url = d.avatarUrl;
       if (d.queueScore !== undefined) updates.queue_score = d.queueScore;
       if (d.monthlyRewardPoints !== undefined) updates.monthly_reward_points = d.monthlyRewardPoints;
       if (d.departmentId || d.department) {
@@ -413,15 +459,15 @@ export function createAdminRoutes({
 
       if (stuErr) return res.status(400).json({ error: stuErr.message });
 
-      if (d.name || d.registerNumber || d.avatarUrl !== undefined) {
+      if (d.name || d.registerNumber || storedMediaRef !== undefined) {
         const profUpd = {};
         if (d.name) profUpd.full_name = d.name;
         if (d.registerNumber) profUpd.login_id = d.registerNumber;
-        if (d.avatarUrl !== undefined) profUpd.avatar_url = d.avatarUrl;
+        if (storedMediaRef !== undefined) profUpd.avatar_url = storedMediaRef;
         await supabaseAdmin.from('profiles').update(profUpd).eq('id', studentId);
       }
 
-      if (d.faceDescriptor !== undefined || d.facePhoto !== undefined) {
+      if (d.faceDescriptor !== undefined || storedMediaRef !== undefined) {
         const { data: existingFace } = await supabaseAdmin
           .from('face_data')
           .select('descriptor, photo_path')
@@ -431,11 +477,14 @@ export function createAdminRoutes({
         await supabaseAdmin.from('face_data').upsert({
           student_id: studentId,
           descriptor: d.faceDescriptor ?? existingFace?.descriptor ?? [],
-          photo_path: d.facePhoto !== undefined ? d.facePhoto : (existingFace?.photo_path ?? null),
+          photo_path: storedMediaRef !== undefined ? storedMediaRef : (existingFace?.photo_path ?? null),
         });
       }
 
-      return res.json({ student });
+      invalidateCache('admin:overview');
+      invalidateCache('display:feed');
+      invalidateCache(`student:${studentId}`);
+      return res.json({ student: { ...student, avatar_url: signMediaUrl(student.avatar_url) } });
     } catch (err) {
       return next(err);
     }
@@ -470,6 +519,9 @@ export function createAdminRoutes({
       await supabaseAdmin.from('students').delete().eq('id', studentId);
       await supabaseAdmin.from('profiles').delete().eq('id', studentId);
       await supabaseAdmin.auth.admin.deleteUser(studentId);
+      invalidateCache('admin:overview');
+      invalidateCache('display:feed');
+      invalidateCache(`student:${studentId}`);
       return res.json({ ok: true });
     } catch (err) {
       return next(err);
@@ -499,6 +551,7 @@ export function createAdminRoutes({
         .single();
 
       if (error) return res.status(400).json({ error: error.message });
+      invalidateCache('admin:overview');
       return res.json({ settings: data });
     } catch (err) {
       return next(err);
@@ -533,6 +586,8 @@ export function createAdminRoutes({
         .single();
 
       if (error) return res.status(400).json({ error: error.message });
+      invalidateCache('admin:overview');
+      invalidateCache('display:feed');
       return res.json({ camera: data });
     } catch (err) {
       return next(err);
@@ -612,6 +667,8 @@ export function createAdminRoutes({
         reviewNote: parsed.data.reviewNote,
         reviewerId: req.user.id,
       });
+      invalidateCache('admin:overview');
+      invalidateCache('student:');
       return res.json(result);
     } catch (err) {
       return next(err);
@@ -630,6 +687,8 @@ export function createAdminRoutes({
         cycleMonth,
         actorId: req.user.id,
       });
+      invalidateCache('admin:overview');
+      invalidateCache('student:');
       return res.status(201).json({ cycle });
     } catch (err) {
       return next(err);

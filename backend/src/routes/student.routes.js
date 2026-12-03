@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { supabaseAdmin as defaultSupabaseAdmin } from '../db/supabase.js';
 import { requireAuth as defaultRequireAuth } from '../middleware/auth.js';
 import * as defaultRouterService from '../services/unifiedRouter.js';
+import { getCachedResponse, setCachedResponse, invalidateCache, trackSupabaseEgress, signMediaUrl } from '../services/egressGuard.js';
 
 const redeemSchema = z.object({
   perkId: z.string().trim().regex(/^[A-Za-z0-9_-]{2,30}$/),
@@ -31,6 +32,10 @@ export function createStudentRoutes({
       }
 
       const studentId = req.user.id;
+      const cacheKey = `student:${studentId}:dashboard`;
+      const cached = getCachedResponse(cacheKey);
+      if (cached) return res.json(cached);
+
       const [{ data: student }, { data: violations }, { data: notifications }, { data: perks }, { data: redemptions }, { data: appeals }] =
         await Promise.all([
           supabaseAdmin.from('students').select('*, departments(name, code)').eq('id', studentId).maybeSingle(),
@@ -59,14 +64,17 @@ export function createStudentRoutes({
             .order('created_at', { ascending: false }),
         ]);
 
-      return res.json({
-        student: student || null,
+      const payload = {
+        student: student ? { ...student, avatar_url: signMediaUrl(student.avatar_url) } : null,
         violations: violations || [],
         notifications: notifications || [],
         perks: perks || [],
         redemptions: redemptions || [],
         appeals: appeals || [],
-      });
+      };
+      trackSupabaseEgress(payload);
+      setCachedResponse(cacheKey, payload, 5000);
+      return res.json(payload);
     } catch (err) {
       return next(err);
     }
@@ -156,6 +164,8 @@ export function createStudentRoutes({
         studentId: req.user.id,
         perkId: parsed.data.perkId,
       });
+      invalidateCache(`student:${req.user.id}`);
+      invalidateCache('admin:overview');
       return res.status(201).json(result);
     } catch (err) {
       return next(err);

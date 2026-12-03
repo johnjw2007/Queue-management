@@ -8,6 +8,7 @@ import { createAdminRoutes } from './routes/admin.routes.js';
 import { createStudentRoutes } from './routes/student.routes.js';
 import { createViolationsRoutes } from './routes/violations.routes.js';
 import { createDisplayRoutes } from './routes/display.routes.js';
+import { createMediaRoutes } from './routes/media.routes.js';
 
 /**
  * Create the Express application with optional dependency injection for isolated tests.
@@ -61,6 +62,11 @@ export function createApp(deps = {}) {
   app.use('/api/display', createDisplayRoutes({
     supabaseAdmin: deps.supabaseAdmin,
     requireAdminOrDisplayToken: authMiddlewares.requireAdminOrDisplayToken,
+    routerService,
+  }));
+
+  app.use('/api/media', createMediaRoutes({
+    verifySession: deps.verifySession,
     routerService,
   }));
 

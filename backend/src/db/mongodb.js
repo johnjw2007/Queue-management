@@ -30,6 +30,10 @@ async function ensureMongoIndexes(database) {
         { appeal_id: 1, recorded_at: -1 },
         { background: true, name: 'idx_appeal_time' }
       ),
+      database.collection('student_media').createIndex(
+        { owner_id: 1 },
+        { unique: true, background: true, name: 'idx_media_owner_unique' }
+      ),
     ]);
     indexesEnsured = true;
   } catch (err) {

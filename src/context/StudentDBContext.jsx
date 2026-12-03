@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { supabase, isCloudConfigured } from '../utils/supabaseClient';
-import { apiRequest } from '../utils/apiClient';
+import { apiRequest, resolveMediaUrl } from '../utils/apiClient';
 import { useAuth } from '../hooks/useAuth';
 import { StudentDBContext } from './contexts';
 
@@ -30,8 +30,8 @@ function mapStudentRow(s, deptMap, faceMap) {
     department: deptMap.get(s.department_id)?.name || s.departments?.name || s.department_id,
     email: s.email,
     phone: s.phone,
-    avatar: s.avatar_url,
-    facePhoto: face?.photo_path || s.avatar_url || null,
+    avatar: resolveMediaUrl(s.avatar_url),
+    facePhoto: resolveMediaUrl(face?.photo_path || s.avatar_url) || null,
     faceDescriptor: face?.descriptor?.length ? face.descriptor : null,
     queueScore: Number(s.queue_score ?? 80),
     monthlyRewardPoints: Number(s.monthly_reward_points ?? 0),
@@ -117,7 +117,7 @@ export function StudentDBProvider({ children }) {
         setCameras((data.cameras || []).map(mapCameraRow));
         setStudents((data.students || []).map((s) => mapStudentRow(s, deptMap, faceMap)));
         setViolations(data.violations || []);
-        setAdminsList(data.admins || []);
+        setAdminsList((data.admins || []).map((a) => ({ ...a, avatar_url: resolveMediaUrl(a.avatar_url) })));
         setAppeals(data.appeals || []);
         setDisplayTokens(data.displayTokens || []);
         setRewardCycles(data.rewardCycles || []);
@@ -163,23 +163,52 @@ export function StudentDBProvider({ children }) {
   useEffect(() => {
     if (!isCloudConfigured || !user) return;
 
+    let refreshTimer = null;
+    const scheduleRefresh = () => {
+      if (refreshTimer) return;
+      refreshTimer = setTimeout(() => {
+        refreshTimer = null;
+        fetchCloudData();
+      }, 2500);
+    };
+
     const channel = supabase
       .channel(`queuesense-live-${user.id}`)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'violations' }, () => {
-        fetchCloudData();
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'violations' }, (payload) => {
+        if (payload?.new) {
+          setViolations((prev) => [payload.new, ...prev.filter((v) => v.id !== payload.new.id)]);
+        } else {
+          scheduleRefresh();
+        }
       })
-      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'students' }, () => {
-        fetchCloudData();
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'students' }, (payload) => {
+        if (payload?.new?.id) {
+          setStudents((prev) =>
+            prev.map((s) =>
+              s.id === payload.new.id
+                ? {
+                    ...s,
+                    queueScore: Number(payload.new.queue_score ?? s.queueScore),
+                    weeklyDeduction: Number(payload.new.weekly_deduction ?? s.weeklyDeduction),
+                    monthlyRewardPoints: Number(payload.new.monthly_reward_points ?? s.monthlyRewardPoints),
+                    currentQueueStatus: payload.new.current_queue_status ?? s.currentQueueStatus,
+                    isEligibleForReward: Number(payload.new.queue_score ?? s.queueScore) >= 90,
+                  }
+                : s
+            )
+          );
+        }
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'notifications' }, () => {
-        if (user.role === 'student') fetchCloudData();
+        if (user.role === 'student') scheduleRefresh();
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'violation_appeals' }, () => {
-        fetchCloudData();
+        scheduleRefresh();
       })
       .subscribe();
 
     return () => {
+      if (refreshTimer) clearTimeout(refreshTimer);
       supabase.removeChannel(channel);
     };
   }, [user, fetchCloudData]);

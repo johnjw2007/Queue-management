@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { supabaseAdmin as defaultSupabaseAdmin, supabasePublic as defaultSupabasePublic } from '../db/supabase.js';
 import { requireAuth as defaultRequireAuth } from '../middleware/auth.js';
 import { authRateLimiter } from '../middleware/security.js';
+import { signMediaUrl } from '../services/egressGuard.js';
 
 const loginSchema = z.object({
   role: z.enum(['student', 'admin']),
@@ -149,8 +150,8 @@ export function createAuthRoutes({
           refreshToken: signInData.session.refresh_token,
           expiresAt: signInData.session.expires_at,
         },
-        profile,
-        student,
+        profile: { ...profile, avatar_url: signMediaUrl(profile.avatar_url) },
+        student: student ? { ...student, avatar_url: signMediaUrl(student.avatar_url) } : null,
       });
     } catch (err) {
       return next(err);
@@ -197,8 +198,8 @@ export function createAuthRoutes({
       }
 
       return res.json({
-        profile: req.profile,
-        student,
+        profile: { ...req.profile, avatar_url: signMediaUrl(req.profile.avatar_url) },
+        student: student ? { ...student, avatar_url: signMediaUrl(student.avatar_url) } : null,
       });
     } catch (err) {
       return next(err);

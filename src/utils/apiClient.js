@@ -142,4 +142,12 @@ export async function apiRequest(path, options = {}) {
   return payload;
 }
 
+export function resolveMediaUrl(pathOrUrl) {
+  if (!pathOrUrl) return pathOrUrl;
+  if (pathOrUrl.startsWith('/api/media/')) {
+    return `${API_BASE_URL}${pathOrUrl}`;
+  }
+  return pathOrUrl;
+}
+
 export { API_BASE_URL };

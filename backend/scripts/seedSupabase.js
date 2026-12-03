@@ -3,6 +3,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { supabaseAdmin } from '../src/db/supabase.js';
+import { closeMongo } from '../src/db/mongodb.js';
+import { saveMediaUnified } from '../src/services/unifiedRouter.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -75,12 +77,17 @@ async function seedStudents() {
       user = data.user;
     }
 
+    const rawPhoto = stu.facePhoto || stu.avatar || null;
+    const storedMedia = rawPhoto && rawPhoto.startsWith('data:image/')
+      ? await saveMediaUnified({ ownerId: user.id, ownerType: 'student', dataUrl: rawPhoto })
+      : rawPhoto;
+
     await supabaseAdmin.from('profiles').upsert({
       id: user.id,
       role: 'student',
       full_name: stu.name,
       email,
-      avatar_url: stu.avatar || null,
+      avatar_url: storedMedia,
       login_id: stu.registerNumber,
       department: stu.department || stu.departmentId,
       must_change_password: true,
@@ -94,7 +101,7 @@ async function seedStudents() {
       department_id: stu.departmentId || 'DEPT_CS',
       email,
       phone: stu.phone || null,
-      avatar_url: stu.avatar || null,
+      avatar_url: storedMedia,
       queue_score: stu.queueScore ?? 80,
       monthly_reward_points: stu.monthlyRewardPoints ?? 0,
       max_monthly_reward: stu.maxMonthlyReward ?? 50,
@@ -103,11 +110,11 @@ async function seedStudents() {
       join_date: stu.joinDate || new Date().toISOString().split('T')[0],
     });
 
-    if (stu.facePhoto) {
+    if (storedMedia) {
       await supabaseAdmin.from('face_data').upsert({
         student_id: user.id,
         descriptor: [],
-        photo_path: stu.facePhoto,
+        photo_path: storedMedia,
       });
     }
 
@@ -118,6 +125,7 @@ async function seedStudents() {
 async function main() {
   await seedRootAdmin();
   await seedStudents();
+  await closeMongo();
   console.log('Supabase seed completed.');
 }
 

@@ -40,7 +40,10 @@ Render Express Backend (server-side SERVICE_ROLE_KEY + MONGODB_URI)
 
 ## Local Setup
 
-### 1. Backend (`backend/`)
+### 1. Supabase Schema (One-Shot Migration)
+Apply [`supabase/migrations/001_queuesense_secure_full.sql`](supabase/migrations/001_queuesense_secure_full.sql) in the Supabase SQL Editor on any fresh free-tier project (creates all 15 RLS-locked tables, triggers, functions, 12 departments, 4 cameras, and 4 perks).
+
+### 2. Backend (`backend/`)
 ```bash
 cd backend
 cp .env.example .env
@@ -51,7 +54,7 @@ npm test       # Automated RBAC + Unified Router tests
 npm start
 ```
 
-### 2. Frontend (root)
+### 3. Frontend (root)
 ```bash
 cp .env.example .env.local
 npm install

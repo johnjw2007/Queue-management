@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { requireAuth as defaultRequireAuth, requireAdmin as defaultRequireAdmin } from '../middleware/auth.js';
 import * as defaultRouterService from '../services/unifiedRouter.js';
+import { invalidateCache } from '../services/egressGuard.js';
 
 const violationSchema = z.object({
   studentId: z.string().uuid(),
@@ -40,6 +41,9 @@ export function createViolationsRoutes({
         evidence: parsed.data.evidence || {},
       });
 
+      invalidateCache('admin:overview');
+      invalidateCache('display:feed');
+      invalidateCache(`student:${parsed.data.studentId}`);
       return res.status(201).json(result);
     } catch (err) {
       return next(err);

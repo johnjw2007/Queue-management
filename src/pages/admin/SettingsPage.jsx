@@ -6,6 +6,7 @@ import { useAuth } from '../../hooks/useAuth';
 import { useStudentDB } from '../../hooks/useStudentDB';
 import { useToast } from '../../hooks/useToast';
 import { apiRequest } from '../../utils/apiClient';
+import { compressImageFile } from '../../utils/imageCompression';
 import {
   Award,
   UserCheck,
@@ -213,15 +214,16 @@ export function SettingsPage() {
     }
   };
 
-  const handleAvatarUpload = (e) => {
+  const handleAvatarUpload = async (e) => {
     const file = e.target.files[0];
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = (ev) => {
-      setAvatarPreview(ev.target.result);
-      setProfileForm((prev) => ({ ...prev, avatar: ev.target.result }));
-    };
-    reader.readAsDataURL(file);
+    try {
+      const compressed = await compressImageFile(file, { maxDimension: 256, quality: 0.78 });
+      setAvatarPreview(compressed);
+      setProfileForm((prev) => ({ ...prev, avatar: compressed }));
+    } catch {
+      addToast('Could not process selected image.', 'danger', 'Image Error');
+    }
   };
 
   const handleCreateAdmin = async (e) => {
@@ -628,6 +630,11 @@ export function SettingsPage() {
             <p className="text-xs text-slate-500 dark:text-slate-400">
               Storage: {dbHealth?.supabase?.quota ? `${dbHealth.supabase.quota.usedMb} / ${dbHealth.supabase.quota.limitMb} MB (${dbHealth.supabase.quota.utilizationPct}%)` : '—'}
             </p>
+            {dbHealth?.supabase?.egress && (
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                Est. Egress ({dbHealth.supabase.egress.month}): {dbHealth.supabase.egress.estimatedMb} / 5632 MB ({dbHealth.supabase.egress.utilizationPct}%) • Cache Hits: {dbHealth.supabase.egress.cacheHits}
+              </p>
+            )}
           </div>
 
           <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700">
